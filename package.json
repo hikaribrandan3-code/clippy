@@ -13,6 +13,7 @@
   "scripts": {
     "start": "node bin/clippy.js serve",
     "phone": "node bin/clippy.js serve --lan",
+    "online": "node bin/online.js",
     "test": "node --test tests/*.test.js",
     "connect": "node bin/clippy.js connect"
   },

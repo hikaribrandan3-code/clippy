@@ -75,3 +75,18 @@ Codex sign-in is for your own personal copy. OpenAI does not allow it for a comm
 ## Files
 
 Each edit is one folder in `data/projects/`. The originals are never changed and every version is kept. Deleted edits go to `data/trash/`. `AGENTS.md` explains the folder and the commands for Claude Code, Codex or another agent. Credits are in `NOTICE`.
+
+## Website and using it away from home
+
+`site/` is the landing page. On Vercel, set the project's root directory to `site` (no build step).
+
+Vercel only hosts the page. Editing still happens on your Mac, so keep it on and run:
+
+```
+npm run online -- --site https://your-site.vercel.app
+```
+
+Scan the code once. That phone's "Try Clippy" buttons then open your Mac; everyone else sees the sample. The free tunnel address changes each time you restart, so scan again after a restart. A permanent, private alternative is Tailscale on both the Mac and the phone: run `tailscale serve --bg 4747`, then `npm run online -- --address https://your-mac.your-tailnet.ts.net`. Cloudflare's free tunnel is not always reliable.
+
+Anyone with the pairing code can use your Mac's Clippy, so keep it private.
+

@@ -19,7 +19,7 @@ const ROLES = ['footage', 'reference', 'voiceover', 'music', 'brand']; const MAX
 
 // ── pairing ─────────────────────────────────────────────────────────────────
 const KEY_FILE = path.join(HOME, 'pairing.json');
-function pairingKey() {
+export function pairingKey() {
   let { key } = readJson(KEY_FILE, {});
   if (!key) {
     const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';

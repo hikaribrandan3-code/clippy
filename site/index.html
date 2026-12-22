@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Clippy — More time filming. Less time editing.</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="gsap.min.js"></script><script defer src="ScrollTrigger.min.js"></script><script defer src="site.js?v=sarah"></script><script defer src="open.js"></script>
+</head><body>
+<header><a class="brand" href="#top" aria-label="Clippy home"><svg viewBox="0 0 40 40" aria-hidden="true"><g><circle cx="9" cy="10" r="6"/><path d="M14 14L36 30"/></g><g><circle cx="9" cy="30" r="6"/><path d="M14 26L36 10"/></g></svg>Clippy</a><a href="#how">How it works</a></header>
+<main id="top">
+<section class="story">
+<div class="intro">
+<h1>More time filming.<br><span>Less time editing.</span></h1>
+<p>Edit your videos in a chat, so it’s easier to post every day.</p>
+<div class="actions"><button class="primary try">Try Clippy</button><button class="watch"><i></i>Watch the demo</button></div>
+</div>
+<div class="stage"><button class="phone" aria-label="Play the Clippy editing demo"><span class="screen"></span></button></div>
+<div id="how"><h2>From camera roll<br>to ready to post</h2>
+<div class="steps">
+<button data-screen="pick"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="4"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-6 6 6"/></svg><span>Pick a clip<small>Start with a video from your camera roll.</small></span></button>
+<button data-screen="ask"><svg viewBox="0 0 24 24"><path d="M4 17a10 9 0 1 1 5 3l-6 2zM8 12h.1M12 12h.1M16 12h.1"/></svg><span>Tell Clippy what to change<small>Ask for tighter pauses or captions.</small></span></button>
+<button data-screen="save"><svg viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v5q0 2 2 2h14q2 0 2-2v-5"/></svg><span>Preview and save<small>Watch your cut, then save it to Photos.</small></span></button>
+</div></div>
+</section>
+<section class="compare"><div><h2>Make it sound<br>like you.</h2><p>“Keep the intro. Make the captions smaller.”</p><div class="switch"><button data-cut="first" aria-pressed="false">First cut</button><button data-cut="revision" aria-pressed="true">Revised</button></div></div>
+<button class="preview" aria-label="Play revised sample"><video muted playsinline preload="none" src="flower.mp4"></video><span class="subtitle"></span><span class="play">▶</span></button>
+</section>
+</main>
+<footer><h2>Your next post<br>starts with a take.</h2><button class="primary try">Try Clippy</button></footer>
+<div class="dock" inert><button class="primary try">Try Clippy</button></div>
+<dialog aria-labelledby="title"><div class="sheet">
+<button class="close" aria-label="Close">×</button><h2 id="title">Try Clippy</h2>
+<div class="media"><video playsinline muted src="flower.mp4" preload="none"></video><span class="subtitle"></span></div>
+<div id="demo"><div class="wave" aria-hidden="true"></div><p id="status"></p><div class="controls"><button id="pause">Pause</button><button id="mute">Mute</button><button id="skip">See result</button></div></div>
+<div id="trial">
+<label class="file">Choose my video<input type="file" accept="video/*"></label>
+<p id="hint">Try an edit on the sample or preview a video from this device.</p>
+<label>Caption<input id="caption" maxlength="90" placeholder="Type a caption"></label>
+<label>Trim start <output>0.0s</output><input id="trim" type="range" min="0" step=".1" max="3" value="0"></label>
+<button class="primary" id="playTrial">Play preview</button>
+</div></div></dialog>
+<audio id="voice" src="voice.mp3?v=sarah" preload="none"></audio>
+</body></html>
