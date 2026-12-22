@@ -84,6 +84,14 @@ export const EDIT_SCHEMA = obj({
   reactions: arr(obj({ kind: oneOf(['hearts_and_likes', 'hearts', 'laughs', 'fire']), media: str('media id'), at: num('source seconds'), count: num('1 to 20. 5 is a normal burst.') }), 'Floating reactions up the right side.'),
   sounds: arr(obj({ name: oneOf(SOUNDS), media: str('media id'), at: num('source seconds'), volume: num('0 to 1') }), 'Added sound effects. paparazzi already brings its own shutter.'),
   voiceovers: arr(obj({ media: str('id of a recorded voiceover'), over: str('media id of the footage it starts with'), at: num('source seconds in that footage'), volume: num('0 to 1.5') })),
+  voiceCommands: arr(span({
+    said: str('What they told the assistant, cleaned up and short, such as "Change the color to *yellow*". Asterisks around the word that matters. At most 60 letters.'),
+    second: str('The same in the second caption language, or empty'),
+    action: oneOf(['none', 'paint', 'banner', 'taxi', 'original'], 'What happens on the car in the picture. paint: new body colour. banner: words across the top of the windshield. taxi: yellow with checkers and a roof sign. original: back to how it was filmed. none: only the bar reacts.'),
+    color: str('For paint and banner, as #rrggbb. Empty otherwise. Deep, real car colours look best, such as #f6ba06 yellow or #c80c10 red.'), text: str('For banner: the words, at most 22 letters. Empty otherwise.'),
+    doneAt: num('Source second when it happens, usually on their "boom" or right after they finish. -1 when nothing happens, such as for "Hey ChatGPT" or "thank you".'),
+    done: str('What the bar says then, two to four words such as "Painted yellow". Empty when doneAt is -1.'),
+  }), 'Orders spoken to an assistant in the footage ("Hey ChatGPT, change the color to red"). A glass voice bar appears, hears them, and the change happens in the picture. from and to are where each order is spoken. Captions step aside while the bar shows the words.'),
   graphics: obj(GRAPHICS_SCHEMA), audio: obj(AUDIO_SCHEMA), colour: obj(COLOUR_SCHEMA),
   aspect: oneOf(['original', '9:16', '4:5', '1:1', '16:9'], 'Output shape. Anything but original is exported at 1080 pixels on its short side.'),
 });
@@ -101,7 +109,7 @@ export const DEFAULT_CAPTIONS = DEFAULTS.captions;
 export function upgrade(edit) {
   if (!edit || typeof edit !== 'object') return edit;
   const { broll, ...e } = edit;
-  return { effects: [], texts: [], reactions: [], sounds: [], voiceovers: [], ...e,
+  return { effects: [], texts: [], reactions: [], sounds: [], voiceovers: [], voiceCommands: [], ...e,
     clips: Array.isArray(e.clips) ? e.clips.map((c) => ({ ...DEFAULTS.clip, ...c })) : e.clips,
     captions: { ...DEFAULTS.captions, ...e.captions }, graphics: { ...DEFAULTS.graphics, ...e.graphics }, audio: { ...DEFAULTS.audio, ...e.audio }, colour: { ...DEFAULTS.colour, ...e.colour },
     layers: e.layers ?? (broll || []).map((b) => ({ ...b, from: 0, layout: 'full', volume: 0 })) };
@@ -171,6 +179,11 @@ export function validate(edit, media, transcripts = {}, assets = []) {
   edit.reactions.forEach((x, i) => { within(x.media, x.at, `reactions[${i}]`); range(x.count, 1, 20, `reactions[${i}].count`); });
   edit.sounds.forEach((x, i) => { within(x.media, x.at, `sounds[${i}]`); range(x.volume, 0, 1, `sounds[${i}].volume`); });
   edit.voiceovers.forEach((x, i) => { known(x.media, `voiceovers[${i}]`, ['audio', 'video']); within(x.over, x.at, `voiceovers[${i}].over`); range(x.volume, 0, 1.5, `voiceovers[${i}].volume`); });
+  edit.voiceCommands.forEach((v, i) => {
+    const at = `voiceCommands[${i}]`; checkSpan(v, at); const said = plain(v.said); if (!said || said.length > 60) add(`${at}.said`, 'needs 1 to 60 letters'); if (v.second.length > 70) add(`${at}.second`, 'use at most 70 letters'); if (v.done.length > 28) add(`${at}.done`, 'use at most 28 letters');
+    if (v.doneAt === -1) { if (v.action !== 'none') add(at, 'a change needs doneAt'); } else { within(v.media, v.doneAt, `${at}.doneAt`); if (v.doneAt < v.from) add(`${at}.doneAt`, 'cannot be before the order is spoken'); if (!v.done.trim()) add(`${at}.done`, 'say what was done'); }
+    if (v.action === 'paint' && !HEX.test(v.color)) add(`${at}.color`, 'must look like #f6ba06'); if (v.color && !HEX.test(v.color)) add(`${at}.color`, 'must look like #f6ba06, or be empty'); if (v.action === 'banner' && (!v.text.trim() || v.text.length > 22)) add(`${at}.text`, 'needs 1 to 22 letters');
+  });
   if (edit.audio.music) known(edit.audio.music, 'audio.music', ['audio', 'video']);
   range(edit.audio.voice, 0, 1.5, 'audio.voice'); range(edit.audio.musicVolume, 0, 1, 'audio.musicVolume'); range(edit.audio.musicFrom, 0, 3600, 'audio.musicFrom');
   for (const k of ['brightness', 'contrast', 'saturation']) range(edit.colour[k], -1, 1, `colour.${k}`);
@@ -272,7 +285,8 @@ export function compile(edit, media, transcripts, levels, { sync = [] } = {}) {
   const anchored = (list, name, make) => list.map((x, i) => { const at = place(x.media, x.at, `${name(x)} ${i + 1}`); return at === null ? null : make(x, at); }).filter(Boolean);
   const until = (at, secs) => Math.min(frame, at + Math.max(1, Math.round(secs * fps)));
 
-  const captions = edit.captions.enabled ? captionsFor(edit, segments, wordsOf, fps, frame, place) : [];
+  const commands = commandsFor(edit, wordsOf, fps, frame, place, dropped);
+  const captions = (edit.captions.enabled ? captionsFor(edit, segments, wordsOf, fps, frame, place) : []).filter((c) => !commands.some((v) => Math.min(c.to, Math.max(v.to, v.done ?? 0) + fps * 0.4) - Math.max(c.from, v.from) > (c.to - c.from) * 0.35));
   const effects = anchored(edit.effects.filter((e) => e.type !== 'slow_motion'), (e) => e.type, (e, from) => ({ type: e.type, from, to: until(from, e.duration), amount: e.amount, x: e.x, y: e.y }));
   const sounds = anchored(edit.sounds, (s) => `sound ${s.name}`, (s, at) => ({ name: s.name, at, volume: s.volume }));
   for (const e of effects) if (e.type === 'paparazzi') sounds.push({ name: 'shutter', at: e.from, volume: 0.8 });
@@ -288,7 +302,18 @@ export function compile(edit, media, transcripts, levels, { sync = [] } = {}) {
   const voiceovers = edit.voiceovers.map((v) => { const at = place(v.over, v.at, 'voiceover'); return at === null ? null : { media: v.media, at, volume: v.volume }; }).filter(Boolean);
 
   for (const k of Object.keys(removed)) removed[k] = round3(removed[k]);
-  return { schema: 2, fps, width, height, frames: frame, duration: round3(frame / fps), segments, captions, layers, effects, texts, reactions, sounds, voiceovers, removed, dropped };
+  return { schema: 2, fps, width, height, frames: frame, duration: round3(frame / fps), segments, captions, layers, effects, texts, reactions, sounds, voiceovers, commands, removed, dropped };
+}
+
+/** The word people say when it happens. The change lands exactly on it. */
+const CUE = /^["'¡]?(boom|bam|bang|bum|pum|pow|tada|voil[aà]|pronto|listo)\b/i;
+/** Orders to an assistant as frames, each word timed to the voice. */
+function commandsFor(edit, wordsOf, fps, frames, place, dropped) {
+  return edit.voiceCommands.map((v, i) => {
+    const from = place(v.media, v.from, `voice command ${i + 1}`); if (from === null) return null; const cue = v.doneAt !== -1 && wordsOf(v.media).filter((w) => CUE.test(w.text) && w.start > v.from + 0.2 && Math.abs(w.start - v.doneAt) < 1.5).sort((x, y) => Math.abs(x.start - v.doneAt) - Math.abs(y.start - v.doneAt))[0]; const done = v.doneAt === -1 ? null : place(v.media, cue ? cue.start : v.doneAt, `the change of voice command ${i + 1}`);
+    const line = { text: v.said, from: v.from, to: v.to }; const words = spread(line, v.from, v.to, wordsOf(v.media), { at: 0, from: 0, speed: 1 }, fps).map((w) => ({ text: w.text, from: place(v.media, w.start) ?? from, hot: !!w.hot })); const to = Math.min(frames, Math.max(from + 6, place(v.media, Math.max(v.from, v.to - 1 / fps)) ?? from + Math.round((v.to - v.from) * fps)));
+    return { media: v.media, from, to, words, second: plain(v.second), action: done === null ? 'none' : v.action, color: v.color.toLowerCase(), text: v.text.trim(), done, doneText: v.done.trim() };
+  }).filter(Boolean).sort((a, b) => a.from - b.from);
 }
 
 /** Split a stretch of frames where slow motion eases in and out. */

@@ -10,6 +10,9 @@ import { probe, thumbnail, workAudio, workVideo } from './media.js';
 import { analysisOf } from './analyze.js';
 import { upgrade } from './plan.js';
 import { mix, RATE } from './mix.js';
+import { carState, commandPainter, commandSounds } from './commands.js';
+import { CAR_ACTIONS, followCar } from './car.js';
+import { levelsOf } from './transcribe.js';
 import { commentsOffFaces, keepOffFaces, painter, useFont } from './draw.js';
 
 /** Frames of one working copy, read forwards. Jumps back or far ahead restart the reader. */
@@ -87,16 +90,30 @@ function cover(ctx, img, [bx, by, bw, bh], { zoom = 1, x = 0.5, y = 0.5, dx = 0,
 }
 
 /** Older timelines had plain cuts and b-roll only. */
-function modern(t) { return { effects: [], texts: [], reactions: [], sounds: [], voiceovers: [], ...t, segments: t.segments.map((s, i) => ({ len: s.to - s.from, speed: 1, clip: i, focus: 'center', fit: 'fill', label: '', transition: 'none', ...s })), layers: t.layers ?? (t.broll || []).map((b) => ({ ...b, source: 0, layout: 'full', volume: 0 })) }; }
+function modern(t) { return { effects: [], texts: [], reactions: [], sounds: [], voiceovers: [], commands: [], ...t, segments: t.segments.map((s, i) => ({ len: s.to - s.from, speed: 1, clip: i, focus: 'center', fit: 'fill', label: '', transition: 'none', ...s })), layers: t.layers ?? (t.broll || []).map((b) => ({ ...b, source: 0, layout: 'full', volume: 0 })) }; }
+
+/** Follow the car in every video a spoken order changes. What cannot be done is left out of the picture and reported. */
+export async function prepareCars(pid, t, media, { mark, onProgress = () => {} } = {}) {
+  const cars = new Map(); const notes = []; const ids = [...new Set((t.commands || []).filter((c) => CAR_ACTIONS.includes(c.action) && c.done !== null).map((c) => c.media))];
+  for (const id of ids) {
+    const m = media.find((x) => x.id === id); const mine = t.commands.filter((c) => c.media === id && c.action !== 'none' && c.done !== null); const start = Math.min(...t.commands.filter((c) => c.media === id && mine[0].from - c.from < 20 * t.fps).map((c) => c.from)); const stop = Math.max(...mine.map((c) => c.done)) + 8 * t.fps; let lo = Infinity, hi = -1;
+    for (const s of t.segments) if (s.media === id && s.at + s.len > start && s.at < stop) { lo = Math.min(lo, s.from + Math.max(0, start - s.at) * s.speed); hi = Math.max(hi, Math.min(s.to, s.from + (stop - s.at) * s.speed)); } if (hi < 0) continue;
+    const shown = (c) => { const s = t.segments.findLast((x) => x.at <= c.done); return Math.floor(s.from + (c.done - s.at) * s.speed); };
+    try { const car = await followCar(pid, m, Math.floor(lo), Math.ceil(hi), { mark, moments: mine.map(shown), onProgress }); const lost = mine.filter((c) => !car.has(shown(c))); if (lost.length === mine.length) throw new ClippyError('car_lost', 'The camera moved too much for Clippy to keep hold of the car.'); for (const c of lost) { notes.push({ done: c.doneText, why: 'The camera moved too much there for Clippy to keep hold of the car.' }); c.action = 'none'; c.done = null; } cars.set(id, car); }
+    catch (e) { if (!(e instanceof ClippyError) || ['plan_limit', 'not_connected', 'assistant_failed', 'assistant_unclear', 'tool_failed'].includes(e.code)) throw e; for (const c of mine) { notes.push({ done: c.doneText, why: e.message }); c.action = 'none'; c.done = null; } }
+  }
+  return { cars, notes };
+}
 
 const halves = { half_top: ['top', 'bottom'], half_bottom: ['bottom', 'top'] };
-export async function render(pid, plan, media, { onProgress, assets = [] } = {}) {
-  const t = modern(plan.timeline); const edit = upgrade(plan.edit); const { fps, width: W, height: H, frames, duration } = t; const byId = new Map(media.map((m) => [m.id, m]));
+export async function render(pid, plan, media, { onProgress, onCar, markCar, assets = [] } = {}) {
+  const t = modern(structuredClone(plan.timeline)); const edit = upgrade(plan.edit); const { fps, width: W, height: H, frames, duration } = t; const byId = new Map(media.map((m) => [m.id, m]));
   const tmp = store.dir(pid, 'work', `render-v${plan.version}-${process.pid}`); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
   const out = store.dir(pid, 'exports', `v${plan.version}.mp4`); const partial = path.join(tmp, 'out.mp4'); const readers = new Map(); const grade = grading(edit.colour);
   const footage = (id, use) => { const key = `${use}:${id}`; if (!readers.has(key)) readers.set(key, new Footage(workVideo(pid, byId.get(id)), byId.get(id), grade)); return readers.get(key); };
   let encoder;
   try {
+    const { cars, notes } = await prepareCars(pid, t, media, { mark: markCar, onProgress: onCar }); t.sounds.push(...commandSounds(t.commands, fps, frames));
     const seen = new Map(); const known = (id) => { if (!seen.has(id)) { const a = analysisOf(pid, id); seen.set(id, { calm: glide(a?.subject, 0.9), close: glide(a?.subject, 0.3), steady: t.segments.some((s) => s.media === id && s.steady) ? steadying(a?.motion, fps) : null, faces: a?.faces || [] }); } return seen.get(id); };
     const aim = (id, sec, how) => known(id)[how](sec);
     const picture = async (file, name) => { const png = path.join(tmp, `${name}.png`); await ffmpeg(['-i', file, '-frames:v', '1', '-vf', `scale='min(2160,iw)':-2`, '-update', '1', png]); return loadImage(png); };
@@ -108,7 +125,10 @@ export async function render(pid, plan, media, { onProgress, assets = [] } = {})
     const facesAt = (n) => { const s = segAt(n); const m = byId.get(s.media); const sec = sourceAt(n) / fps; const f = known(s.media).faces.reduce((a, b) => (Math.abs(b.t - sec) < Math.abs((a?.t ?? 1e9) - sec) ? b : a), null); if (!f || Math.abs(f.t - sec) > 0.4) return [];
       const c = camera(t, n, s, sec, aim); const k = Math.max(W / m.width, H / m.height) * c.zoom; const [vw, vh] = [W / k / m.width, H / k / m.height]; const x0 = Math.min(1 - vw, Math.max(0, c.x - vw / 2)), y0 = Math.min(1 - vh, Math.max(0, c.y - vh / 2)); return f.boxes.map(([x, y, w, h]) => [(x - x0) / vw, (y - y0) / vh, w / vw, h / vh]).filter(([x, , w]) => x + w > 0.05 && x < 0.95); };
     if (edit.captions.position === 'auto') keepOffFaces(t, (n) => facesAt(n).filter(([x, , w]) => x + w > 0.12 && x < 0.88)); commentsOffFaces(t, facesAt);
-    const paint = painter(t, edit, { logo });
+    const paint = painter(t, edit, { logo }); const levels = new Map(); const loud = (n) => { n = Math.max(0, Math.round(n)); if (n >= frames) return 0; const s = segAt(n); if (!levels.has(s.media)) { const l = levelsOf(pid, s.media); const top = [...l].sort((a, b) => a - b)[Math.floor(l.length * 0.97)] ?? -20; levels.set(s.media, { l, top }); } const { l, top } = levels.get(s.media); const v = l[Math.round(sourceAt(n) / fps * 100)] ?? -120; return Math.min(1, Math.max(0, (v - top + 24) / 26)) ** 1.6; };
+    const orders = commandPainter(t, { loud }); const dressed = async (img, id, f, n) => { const car = cars.get(id); const state = car && carState(t.commands, id, n, fps); if (!state) return img; return car.has(f) ? car.dress(img, f, state) : img; };
+    /** Where a point of the source picture ends up on screen. */
+    const onScreen = (img, cam) => { const k = Math.max(W / img.width, H / img.height) * cam.zoom; const w = W / k, h = H / k; const x0 = Math.min(img.width - w, Math.max(0, (cam.x + cam.dx) * img.width - w / 2)), y0 = Math.min(img.height - h, Math.max(0, (cam.y + cam.dy) * img.height - h / 2)); return ([x, y]) => [(x - x0) * k, (y - y0) * k]; }; let rest = null;
 
     const sound = path.join(tmp, 'sound.f32'); await mix(t, edit.audio, (id) => workAudio(pid, byId.get(id)), sound);
     let err = ''; encoder = spawn(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', sound,
@@ -120,12 +140,15 @@ export async function render(pid, plan, media, { onProgress, assets = [] } = {})
     const clean = createCanvas(W, H); const cc = clean.getContext('2d'); const before = createCanvas(W, H); const small = createCanvas(Math.ceil(W / 28), Math.ceil(H / 28)); const TURN = Math.round(fps * 0.3);
     for (let n = 0; n < frames; n++) {
       const seg = segAt(n); const held = t.effects.find((e) => (e.type === 'paparazzi' || e.type === 'freeze') && n >= e.from && n < e.to && e.from >= seg.at);
-      const at = sourceAt(held ? held.from : n); const reader = footage(seg.media, 'main'); const base = Math.floor(at + 1e-6); let img = await reader.at(base);
+      const at = sourceAt(held ? held.from : n); const reader = footage(seg.media, 'main'); let base = Math.floor(at + 1e-6);
+      // When the camera swings away from a changed car, hold the last good picture for a moment instead of showing it change back.
+      const car = cars.get(seg.media); if (car && !car.has(base) && base > car.last && base - car.last < fps * 2.5 && carState(t.commands, seg.media, n, fps)) base = car.last;
+      let img = await dressed(await reader.at(base), seg.media, base, n);
       const cam = camera(t, held ? held.from : n, seg, at / fps, aim); if (seg.steady) { const s = known(seg.media).steady?.[base]; if (s) { cam.zoom *= 1.09; cam.dx -= s[0]; cam.dy -= s[1]; } }
       const layers = t.layers.filter((l) => n >= l.from && n < l.to); const split = layers.find((l) => halves[l.layout]); const region = (side) => [0, side === 'top' ? 0 : H / 2, W, H / 2]; const main = split ? region(halves[split.layout][1]) : [0, 0, W, H];
       if (n === seg.at && seg.transition !== 'none') before.getContext('2d').drawImage(clean, 0, 0);
       const draw = (picture) => { if (seg.fit === 'blur') { const s = small.getContext('2d'); s.imageSmoothingEnabled = true; cover(s, picture, [0, 0, small.width, small.height]); cc.drawImage(small, ...main); cc.fillStyle = 'rgba(0,0,0,.25)'; cc.fillRect(...main); const k = Math.min(main[2] / picture.width, main[3] / picture.height) * cam.zoom; const [w, h] = [picture.width * k, picture.height * k]; cc.save(); cc.beginPath(); cc.rect(...main); cc.clip(); cc.drawImage(picture, main[0] + (main[2] - w) / 2, main[1] + (main[3] - h) / 2, w, h); cc.restore(); } else cover(cc, picture, main, cam); };
-      draw(img); const blend = at - base; if (seg.speed < 1 && !held && blend > 0.08) { img = await reader.at(base + 1); cc.globalAlpha = blend; draw(img); cc.globalAlpha = 1; }
+      draw(img); const blend = at - base; if (seg.speed < 1 && !held && blend > 0.08) { img = await dressed(await reader.at(base + 1), seg.media, base + 1, n); cc.globalAlpha = blend; draw(img); cc.globalAlpha = 1; }
       for (const l of layers) {
         const m = byId.get(l.media); const p = m.kind === 'photo' ? photos.get(m.id) : await footage(l.media, `layer${t.layers.indexOf(l)}`).at(l.source + n - l.from); const [ax, ay] = m.kind === 'photo' ? [0.5, 0.5] : aim(l.media, (l.source + n - l.from) / fps, 'calm');
         if (l.layout === 'full') cover(cc, p, [0, 0, W, H], { x: ax, y: ay }); else if (halves[l.layout]) { cover(cc, p, region(halves[l.layout][0]), { x: ax, y: ay }); cc.fillStyle = '#fff'; cc.fillRect(0, H / 2 - 2, W, 4); }
@@ -145,6 +168,10 @@ export async function render(pid, plan, media, { onProgress, assets = [] } = {})
         ctx.globalAlpha = 1; }
       for (const e of t.effects) if ((e.type === 'flash' || e.type === 'paparazzi') && n >= e.from) { const a = (e.type === 'flash' ? e.amount : 1) * (1 - (n - e.from) / (fps * 0.15)); if (a > 0) { ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } }
       paint(ctx, n, seg);
+      if (t.commands.length) {
+        const scene = {}; if (car && !split && seg.fit === 'fill') { const place = onScreen(img, cam); if (car.has(base)) { scene.roof = place(car.at(base, ...car.map.roof)); const home = place(car.at(base, ...car.map.roof)); rest ??= home; scene.drift = [Math.max(-46, Math.min(46, (home[0] - rest[0]) * 0.28)), Math.max(-34, Math.min(34, (home[1] - rest[1]) * 0.22))].map((v) => v * W / 1080); } let x = 0, y = 0, w = 0; for (let i = -3; i <= 3; i++) { const p = car.track.tips[base + i]; if (p) { const g = Math.exp(-i * i / 5); x += p[0] * g; y += p[1] * g; w += g; } } if (w > 1.2) scene.tip = [...place([x / w * img.width, y / w * img.height]), Math.min(1, (w - 1.2) / 2)]; }
+        orders(ctx, n, scene);
+      }
       if (encoder.exitCode !== null) break;
       if (!encoder.stdin.write(Buffer.from(view.data()))) await Promise.race([new Promise((ok) => encoder.stdin.once('drain', ok)), ended]);
       if (n % 5 === 0) onProgress?.(n / frames);
@@ -156,6 +183,6 @@ export async function render(pid, plan, media, { onProgress, assets = [] } = {})
     await thumbnail(partial, store.dir(pid, 'exports', `v${plan.version}.jpg`), { duration });
     await ffmpeg(['-ss', String(Math.min(1, duration / 4)), '-t', '4', '-i', partial, '-an', '-vf', 'scale=200:-2,fps=15,format=yuv420p', '-c:v', 'libx264', '-crf', '30', '-preset', 'veryfast', '-movflags', '+faststart', store.dir(pid, 'exports', `v${plan.version}.loop.mp4`)]);
     fs.renameSync(partial, out);
-    return { file: out, duration: made.duration, size: fs.statSync(out).size, width: W, height: H };
+    return { file: out, duration: made.duration, size: fs.statSync(out).size, width: W, height: H, ...(notes.length ? { notes } : {}) };
   } finally { encoder?.exitCode === null && encoder.kill('SIGKILL'); for (const r of readers.values()) r.stop(); fs.rmSync(tmp, { recursive: true, force: true }); }
 }

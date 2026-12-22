@@ -38,7 +38,7 @@ const add = (to, d, at, gain) => { const o = at * 2; const n = Math.min(d.length
 /** Effects are made from noise and tones here, so there is nothing to license. Mono, one lasting sound each. */
 export function effect(name) {
   const make = (secs, f) => { let seed = 7; const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; }; const out = new Float32Array(Math.round(secs * RATE)); for (let i = 0; i < out.length; i++) out[i] = f(i / RATE, noise, i / out.length); return out; };
-  const sin = (f, t) => Math.sin(2 * Math.PI * f * t); let low = 0;
+  const sin = (f, t) => Math.sin(2 * Math.PI * f * t); let low = 0; const chime = (f, t, d) => (sin(f, t) + 0.35 * sin(2 * f, t)) * Math.exp(-t * 7 / d) * Math.min(1, t * 300);
   return {
     shutter: () => make(0.16, (t, n) => { const hit = (s, g) => (t >= s && t < s + 0.05 ? Math.exp(-(t - s) * 100) * (0.5 * n() + 0.45 * sin(1114, t - s)) * g : 0); return hit(0, 1) + hit(0.093, 0.8); }),
     whoosh: () => make(0.45, (t, n, p) => { const open = 0.02 + 0.35 * Math.sin(Math.PI * p) ** 2; low += open * (n() - low); return low * Math.sin(Math.PI * p) ** 1.5 * 1.3; }),
@@ -46,6 +46,11 @@ export function effect(name) {
     ding: () => make(0.9, (t) => (sin(1568, t) * 0.5 + sin(3136, t) * 0.2 + sin(4710, t) * 0.08) * Math.exp(-t * 6)),
     boom: () => make(1.1, (t, n) => (sin(48 + 60 * Math.exp(-t * 14), t) * Math.exp(-t * 4) + n() * 0.18 * Math.exp(-t * 40)) * 0.95),
     riser: () => make(1.4, (t, n, p) => { low += (0.02 + 0.3 * p * p) * (n() - low); return (low * 0.9 + sin(180 + 700 * p * p, t) * 0.14) * p * p; }),
+    bar_open: () => make(0.62, (t) => 0.3 * (chime(659, t, 0.35) + (t > 0.12 ? chime(988, t - 0.12, 0.5) : 0))),
+    bar_close: () => make(0.45, (t) => 0.22 * (chime(988, t, 0.25) + (t > 0.1 ? chime(659, t - 0.1, 0.35) : 0))),
+    bar_done: () => make(0.52, (t) => 0.2 * (chime(1318, t, 0.3) + (t > 0.07 ? chime(1976, t - 0.07, 0.45) : 0)) + (t < 0.12 ? 0.5 * sin(150 - 600 * t, t) * Math.exp(-t * 30) : 0)),
+    sweep: () => make(0.6, (t, n, p) => { low += (0.04 + 0.3 * p) * (n() - low); return low * Math.sin(Math.PI * p) ** 1.5 * 0.8; }),
+    car_horn: () => make(0.47, (t) => { const on = t < 0.14 ? [t, 0.14 - t] : t > 0.21 ? [t - 0.21, 0.47 - t] : null; return on ? 0.13 * (Math.tanh(4 * sin(415, t)) + Math.tanh(4 * sin(523, t))) * Math.min(1, on[0] * 120) * Math.min(1, on[1] * 60) : 0; }),
     click: () => make(0.03, (t, n) => (n() * 0.5 + sin(2400, t) * 0.4) * Math.exp(-t * 220)),
     record_scratch: () => make(0.5, (t, n, p) => { const w = Math.sin(2 * Math.PI * (3 * t + 6 * t * t)); low += (0.08 + 0.3 * Math.abs(w)) * (n() - low); return low * Math.abs(w) * (1 - p) * 1.4; }),
   }[name]();

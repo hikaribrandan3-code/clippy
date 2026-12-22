@@ -1,19 +1,20 @@
 // Every operation the phone app and the CLI share. Neither has its own path to a project or a render.
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, ClippyError, newId, now, pidAlive, readJson, round3, writeJson } from './util.js';
+import { HOME, ClippyError, ffmpeg, newId, now, pidAlive, readJson, round3, writeJson } from './util.js';
 import * as store from './store.js';
 import * as styles from './styles.js';
 import * as references from './references.js';
 import { importFile, prepare, workVideo } from './media.js';
-import { levelsOf, transcribe, transcript } from './transcribe.js';
+import { levelsOf, names, transcribe, transcript } from './transcribe.js';
 import { compile, isFiller, upgrade, validate } from './plan.js';
 import { analysisOf, analyze, moments, proxy, sheet, syncOf } from './analyze.js';
 import { gaps } from './audio.js';
 import { render } from './render.js';
+import { carMap, mapPicture, MAP_SCHEMA, saveMap } from './car.js';
 import { measure, proofSheet, saveReview } from './review.js';
 import { provider } from '../assistant/index.js';
-import { buildPrompt, buildReview, PROPOSAL_SCHEMA, REVIEW_SCHEMA } from '../assistant/prompt.js';
+import { buildCarMap, buildPrompt, buildReview, PROPOSAL_SCHEMA, REVIEW_SCHEMA } from '../assistant/prompt.js';
 
 export { importFile, store, styles, references };
 
@@ -64,7 +65,7 @@ export async function context(pid) {
   return { project: pid, media, sameMoment: (await syncOf(pid)).map((s) => ({ ...s, meaning: `second t in ${s.b} is second t + ${s.offset} in ${s.a}` })),
     currentVersion: v, currentPlan: current ? upgrade(current.edit) : null, currentResult: current ? { duration: current.timeline.duration, removedSeconds: current.timeline.removed } : null,
     videosMadeFromThis: children(pid).map((c) => { const cv = store.currentVersion(c.id); return { id: c.id, title: c.title, ...(cv ? { currentPlan: upgrade(store.plan(c.id, cv).edit) } : {}) }; }),
-    projectStyle: p.style || null, savedStyles: all.map((s) => (near(s) ? open(s) : { id: s.id, name: s.name, description: s.description })), rememberedPreferences: styles.memory().map((m) => m.text),
+    namesToSpellRight: names(), projectStyle: p.style || null, savedStyles: all.map((s) => (near(s) ? open(s) : { id: s.id, name: s.name, description: s.description })), rememberedPreferences: styles.memory().map((m) => m.text),
     references: references.list(pid).filter((r) => r.studied || r.kind === 'photo').map((r) => ({ id: r.id, name: r.name, kind: r.kind, measured: r.rhythm })),
     chat: chat.filter((m) => m.text).slice(-14).map((m) => ({ role: m.role, text: m.text, ...(m.media?.length ? { attached: m.media } : {}), ...(m.references?.length ? { references: m.references, referencesFor: m.referenceMode } : {}) })) };
 }
@@ -86,13 +87,19 @@ export function savePlan(pid, edit, { by, request = null, reply = null, ...more 
   return store.addPlan(pid, { basedOn: store.currentVersion(pid), by, request, reply, ...more, edit: r.edit, timeline: r.timeline });
 }
 
-export async function renderVersion(pid, version, onProgress) {
+export async function renderVersion(pid, version, onProgress, { onCar, markCar } = {}) {
   const plan = store.plan(pid, version); const disk = fs.statfsSync(HOME);
   if (disk.bavail * disk.bsize < 1.2 * 1024 ** 3) throw new ClippyError('disk_full', 'Your Mac has less than 1 GB free. Free some space, then try again.');
   await ready(pid);
-  const result = await render(pid, plan, store.get(pid).media, { onProgress, assets: styleAssets(pid) });
+  const result = await render(pid, plan, store.get(pid).media, { onProgress, onCar, markCar, assets: styleAssets(pid) });
   store.update(pid, () => {});
   return result;
+}
+
+/** Mark a car by hand: without marks, a gridded picture of one frame and what to fill in; with marks, they are saved. */
+export async function car(pid, id, { frame = null, map = null } = {}) {
+  const m = store.media(pid, id); if (map) return saveMap(pid, m, frame ?? map.frame, map, 'by hand'); const f = frame ?? Math.round((m.duration * m.fps) / 2); const base = store.dir(pid, 'work', `${id}.car`);
+  await ffmpeg(['-ss', String(Math.max(0, (f - 0.25) / m.fps)), '-i', workVideo(pid, m), '-frames:v', '1', '-q:v', '2', '-update', '1', `${base}.jpg`]); await mapPicture(`${base}.jpg`, `${base}.grid.jpg`); return { frame: f, picture: `${base}.grid.jpg`, saved: carMap(pid, id), fillIn: MAP_SCHEMA };
 }
 
 /** A separate video from the same footage: its own versions, name and chat. The files are shared, not copied. */
@@ -193,11 +200,12 @@ export async function runJob(pid, jobId) {
         set({ made, reply: p.reply, extra }); step('planned', `Planned ${plural(made.length, 'video')}`);
       } else { const saved = savePlan(pid, p.edit, { by, request, reply: p.reply }); set({ version: saved.version, reply: p.reply, extra }); step('planned', 'Planned the cut'); }
     }
+    const draw = async (one, name) => { const r = await renderVersion(one.project, one.version, (x) => stage('rendering', x, name), { onCar: (x) => stage('car', x), markCar: marker(j.provider) }); one.notes = r.notes || []; };
     const jobs = j.made || [{ project: pid, version: j.version }]; const many = jobs.length > 1; const checks = [];
     for (const [i, one] of jobs.entries()) {
       const name = many ? `${i + 1} of ${jobs.length}` : null; stage('rendering', 0, name);
-      if (!exported(one.project, one.version)) await renderVersion(one.project, one.version, (x) => stage('rendering', x, name));
-      if (j.review && !one.checked) checks.push(judge(one, j.provider, request).then((fix) => ({ one, fix }), (e) => { console.error('review skipped:', e.message); return { one, fix: null, skipped: true }; }));
+      if (!exported(one.project, one.version)) await draw(one, name);
+      if (j.review && !one.checked) checks.push(judge(one, j.provider, request, { quick: !many && !j.made && store.plan(one.project, one.version).basedOn !== null }).then((fix) => ({ one, fix }), (e) => { console.error('review skipped:', e.message); return { one, fix: null, skipped: true }; }));
     }
     step('rendered', many ? `Rendered ${jobs.length} videos` : 'Rendered the video');
     if (checks.length) {
@@ -206,12 +214,13 @@ export async function runJob(pid, jobId) {
         one.checked = true; if (!fix) continue;
         // One corrected render at most. The draft's plan is kept; its video makes way for the corrected one.
         const saved = savePlan(one.project, fix.edit, { by: { via: 'review', provider: j.provider }, request, reply: store.plan(one.project, one.version).reply, corrects: one.version, corrected: fix.issues });
-        stage('rendering', 0, 'corrections'); await renderVersion(one.project, saved.version, (x) => stage('rendering', x, 'corrections'));
-        for (const ext of ['mp4', 'jpg', 'loop.mp4']) fs.rmSync(store.dir(one.project, 'exports', `v${one.version}.${ext}`), { force: true }); one.version = saved.version; fixed++;
+        stage('rendering', 0, 'corrections'); const old = one.version; one.version = saved.version; await draw(one, 'corrections');
+        for (const ext of ['mp4', 'jpg', 'loop.mp4']) fs.rmSync(store.dir(one.project, 'exports', `v${old}.${ext}`), { force: true }); fixed++;
       }
       const skipped = results.filter((r) => r.skipped).length; if (skipped < results.length) step('reviewed', fixed ? `Reviewed and corrected ${plural(fixed, 'video')}` : many ? `Reviewed ${results.length - skipped} videos` : 'Reviewed the video');
       set(j.made ? { made: jobs } : { version: jobs[0].version });
     }
+    const left = [...new Set(jobs.flatMap((o) => o.notes || []).map((x) => `I left out "${x.done}". ${x.why}`))].join(' '); if (left) set({ reply: `Part of this did not work. ${left}\n\nThe plan was: ${j.reply ?? ''}`.trim() }); // never claim a change that is not in the picture
     if (j.made) { for (const one of j.made) store.say(one.project, { role: 'assistant', text: store.plan(one.project, one.version).reply, version: one.version, clientId: `${j.id}:${one.project}` }); return finish({ text: j.reply, videos: j.made.map(({ project, version }) => ({ project, version })), ...j.extra }); }
     return finish({ text: j.reply ?? store.plan(pid, j.version).reply, version: j.version, ...j.extra });
   } catch (e) {
@@ -271,13 +280,26 @@ async function propose(pid, j, onLook) {
   } finally { for (const f of closer) fs.rmSync(f, { force: true }); }
 }
 
+/** Trace a car on one still. One look with the grid was as good as two when measured, so it is asked once per video. */
+const marker = (providerId) => async (jpg, dir) => {
+  const grid = path.join(dir, 'grid.jpg'); await mapPicture(jpg, grid); const { value } = await provider(providerId).mark({ prompt: buildCarMap(), schema: MAP_SCHEMA, images: [jpg, grid] });
+  if (!value.usable) throw new ClippyError('no_car', `Clippy could not make out the front of a car there${value.why ? `: ${value.why.replace(/[.\s]+$/, '').slice(0, 140)}` : ''}.`); return value;
+};
+/** A check may fix faults. It may not take away words, a badge or spoken orders that the edit was made to have. */
+export function keepAsked(plan, fix) {
+  const texts = [...(fix.texts || [])]; for (const t of plan.texts || []) if (t.kind !== 'comment' && !texts.some((x) => x.text === t.text)) texts.push(t);
+  const orders = plan.voiceCommands || []; return { ...fix, texts, voiceCommands: (fix.voiceCommands || []).length < orders.length ? orders : fix.voiceCommands || [], graphics: { ...fix.graphics, badge: fix.graphics?.badge || plan.graphics.badge } };
+}
+
 /** Measure and look at a finished video. Returns a corrected edit only when something is really wrong. */
-async function judge({ project: pid, version }, providerId, request) {
-  const found = await measure(pid, version); const f = store.dir(pid, 'work', `proof-v${version}.jpg`);
+async function judge({ project: pid, version }, providerId, request, { quick = false } = {}) {
+  const found = await measure(pid, version);
+  // A small change to a video that was already checked: measuring it is enough, unless that turns up something new.
+  if (quick) { const before = readJson(store.dir(pid, 'reviews', `v${store.plan(pid, version).basedOn}.json`), null)?.measured || []; if (found.every((x) => before.includes(x) || x.startsWith('Left out,'))) { saveReview(pid, version, { at: now(), measured: found, issues: [], corrected: false, quick: true }); return null; } } const f = store.dir(pid, 'work', `proof-v${version}.jpg`);
   try {
     await proofSheet(pid, version, f); const plan = store.plan(pid, version); const s = store.get(pid).style; let style = null; try { style = s && styles.get(s); } catch { /* deleted since */ }
     const { value } = await provider(providerId).propose({ prompt: buildReview({ request, plan: plan.edit, timeline: plan.timeline, found, style, footage: (await context(pid)).media }), schema: REVIEW_SCHEMA, images: [f] });
-    const usable = !value.good && value.edit && check(pid, value.edit).ok; saveReview(pid, version, { at: now(), measured: found, issues: value.issues, corrected: !!usable }); return usable ? { edit: value.edit, issues: value.issues } : null;
+    if (value.edit) value.edit = keepAsked(plan.edit, value.edit); const usable = !value.good && value.edit && check(pid, value.edit).ok; saveReview(pid, version, { at: now(), measured: found, issues: value.issues, corrected: !!usable }); return usable ? { edit: value.edit, issues: value.issues } : null;
   } finally { fs.rmSync(f, { force: true }); }
 }
 

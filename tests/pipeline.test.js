@@ -39,6 +39,12 @@ test('one request, two videos, one corrected', async () => {
   ops.remove(fixed.project); assert.ok(fs.statSync(ops.store.dir(p.id, 'media', a.file)).size > 1000);
 });
 
+test('a small change is measured, not reviewed again', async () => {
+  fs.rmSync(path.join(answers, 'seen.json'), { force: true }); const p = ops.store.create(); const a = await ops.importFile(p.id, clip('q.mp4', 'testsrc2', 330, 3)); quiet(p.id, a.id); const reviews = () => seen().filter((x) => x.prompt.startsWith('You are the last pair of eyes')).length;
+  say('plan', 1, plan({ edit: E(a.id, 0, 2) })); say('review', 1, { good: true, issues: [], edit: null }); const one = await ops.runJob(p.id, ops.send(p.id, { text: 'Cut it' }).id); assert.equal(one.state, 'done', JSON.stringify(one.error)); assert.equal(reviews(), 1);
+  say('plan', 2, plan({ edit: E(a.id, 0, 2, { texts: [{ kind: 'title', text: 'My car', media: a.id, at: 0.2, duration: 1, position: 'top' }] }) })); const two = await ops.runJob(p.id, ops.send(p.id, { text: 'Add a title' }).id); assert.equal(two.state, 'done', JSON.stringify(two.error)); assert.equal(two.version, 2); assert.equal(reviews(), 1);
+});
+
 test('a reference can become a style, then expires', async () => {
   fs.rmSync(path.join(answers, 'seen.json')); const p = ops.store.create(); const a = await ops.importFile(p.id, clip('c.mp4', 'testsrc2', 300, 2)); quiet(p.id, a.id); const r = await ops.references.add(p.id, clip('ref2.mp4', 'smptebars', 200, 2));
   const { id: _, version: __, ...hikari } = ops.styles.get('watch-hikari-live'); const learned = Object.fromEntries(Object.entries(hikari).filter(([k]) => ['name', 'description', 'instructions', 'avoid', 'languages', 'aspect', 'captions', 'graphics', 'colour'].includes(k)));

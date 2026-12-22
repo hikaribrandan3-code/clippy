@@ -40,7 +40,8 @@ Safari works without the app. It warns once because your Mac made its own certif
 
 - **Talk.** Tap the microphone, pause if you like, fix the text, send. Recordings are kept on the phone until they have become text. Add a voiceover from the + menu. Put names it should spell right in `data/words.txt`, one per line.
 - **References.** Add a video, picture or song to copy the style of. Use it once, or keep it as a style. References are never put in your video and are deleted after a day.
-- **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live` is included. When you correct an edit, Clippy may offer to remember it.
+- **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live` and `Hey ChatGPT Cars` are included. When you correct an edit, Clippy may offer to remember it.
+- **Talk to ChatGPT on camera.** Film a car and say "Hey ChatGPT, make it red". A voice bar appears, and the paint changes when you say it. It can also put a banner on the windshield or make the car a taxi. The front of the car has to stay in view.
 - **Several videos from one message.** Each becomes its own edit that you can keep changing, and all can be saved at once.
 - **Two cameras.** Clips filmed at the same moment are lined up by their sound, for switches, split screens and replays.
 - **Effects.** Punch-ins, slow push, following a subject, paparazzi freeze, slow motion, speed, shake, flash, black and white, steadying, blurred background, picture in picture, whip, zoom and dissolve, chat comments, hearts, titles, sound effects and music that dips under speech.
@@ -51,7 +52,7 @@ Safari works without the app. It warns once because your Mac made its own certif
 | Assistant | Paid by | How to connect |
 | --- | --- | --- |
 | ChatGPT | Your ChatGPT plan | Sign in to the ChatGPT app or Codex on the Mac |
-| Claude | Your Claude plan | Install and sign in to Claude Code |
+| Claude Haiku, Sonnet or Opus | Your Claude plan | Install and sign in to Claude Code |
 | Gemini, Muse, custom | API key, billed for every request | `npm run connect gemini -- --model NAME` |
 | On this Mac | Free | Ollama, then `npm run connect local -- --model NAME` |
 

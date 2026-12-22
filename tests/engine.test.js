@@ -10,6 +10,8 @@ import { effect } from '../engine/mix.js';
 import { commentsOffFaces } from '../engine/draw.js';
 import { believable, camera, steadying } from '../engine/render.js';
 import { pieces } from '../engine/voice.js';
+import { stillToMark } from '../engine/car.js';
+import { keepAsked } from '../engine/ops.js';
 
 const validate = (e, m, t) => strict(upgrade(e), m, t); // plans from the first Clippy must keep working
 const media = [{ id: 'v', kind: 'video', duration: 10, fps: 30, width: 1080, height: 1920 }, { id: 'p', kind: 'photo', duration: 0, fps: 30, width: 1080, height: 1080 }];
@@ -109,4 +111,16 @@ test('sound effects are audible and safe; steadying is gentle; long speech split
 test('a chat comment moves when a face is in its place', () => {
   const place = (faces) => { const t = { captions: [], texts: [{ kind: 'comment', from: 0, to: 60 }] }; commentsOffFaces(t, () => faces); return t.texts[0].y; };
   assert.equal(place([]), 0.7734); assert.equal(place([[0.1, 0.72, 0.3, 0.2]]), 0.14); assert.equal(place([[0.8, 0.72, 0.2, 0.2]]), 0.7734);
+});
+
+test('the still to mark is near the changes, not where the car looks biggest', () => {
+  const seen = Array.from({ length: 400 }, (_, i) => ({ n: 1300 + i, area: i < 40 ? 0.42 : 0.26, tip: i >= 240 && i < 260 ? [1, 1] : null }));
+  const still = stillToMark(seen, [1447, 1552, 1601]).n; assert.ok(still >= 1432 && still <= 1616 && still !== 1552); assert.equal(seen.find((s) => s.n === still).tip, null);
+});
+test('spoken orders land on the word, and a review cannot remove them or the title', () => {
+  const order = (over) => ({ media: 'v', from: 1, to: 1.9, said: 'Make it *red*', second: '', action: 'paint', color: '#c80c10', text: '', doneAt: 4.0, done: 'Red', ...over });
+  const spoken = { v: { language: 'en', words: [...words.slice(0, 2), W('Boom.', 4.5, 4.8), ...words.slice(4)] } }; const whole = { pauses: { remove: false, maxPause: 0.45, wordless: false }, voiceCommands: [order()] };
+  const t = compile(upgrade(edit(whole)), media, spoken, { v: env() }); assert.equal(t.commands.length, 1); assert.equal(t.commands[0].done, 135);
+  assert.ok(validate(edit({ voiceCommands: [order({ color: 'red paint' })] }), media, spoken).length); assert.deepEqual(upgrade(edit()).voiceCommands, []);
+  const title = { kind: 'title', text: 'My car' }; const kept = keepAsked({ texts: [title], voiceCommands: [order()], graphics: { badge: 'WATCH HIKARI' } }, { texts: [], voiceCommands: [], graphics: { badge: '' } }); assert.deepEqual([kept.texts, kept.voiceCommands.length, kept.graphics.badge], [[title], 1, 'WATCH HIKARI']);
 });

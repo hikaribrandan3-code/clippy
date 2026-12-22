@@ -29,6 +29,8 @@ const HELP = `clippy: edit video by chat, from a phone or from an agent
   check <project> <plan.json>      check a plan and show the cut it would make
   apply <project> <plan.json> [--request "..."] [--reply "..."]
                                    save the plan as a new version, render it, show it in the chat
+  car <project> <media> [--frame n] [map.json]
+                                   a picture with a grid for marking a car, or save the marks
   render <project> [version]       render a saved version again
   ask <project> "<request>"        have the connected assistant make the edit
   retry <project> [job]            retry the last failed job
@@ -38,7 +40,7 @@ Output is JSON. Projects are in ${path.join(HOME, 'projects')}`;
 
 const argv = process.argv.slice(2); const flags = {}; const args = [];
 for (let i = 0; i < argv.length; i++) {
-  if (['--request', '--reply', '--port', '--model', '--url', '--provider'].includes(argv[i])) flags[argv[i].slice(2)] = argv[++i];
+  if (['--request', '--reply', '--port', '--model', '--url', '--provider', '--frame'].includes(argv[i])) flags[argv[i].slice(2)] = argv[++i];
   else if (argv[i].startsWith('--')) flags[argv[i].slice(2)] = true; else args.push(argv[i]);
 }
 const [cmd, pid, ...rest] = args;
@@ -74,6 +76,7 @@ const commands = {
   schema: () => print(EDIT_SCHEMA),
   plan: () => print(store.plan(need(pid, 'project'), rest[0] ? Number(rest[0]) : undefined)),
   async check() { await ops.ready(need(pid, 'project')); const r = ops.check(pid, readPlan(need(rest[0], 'plan file'))); print(r); if (!r.ok) process.exitCode = 1; },
+  async car() { await ops.ready(need(pid, 'project')); print(await ops.car(pid, need(rest[0], 'media id'), { frame: Number(flags.frame) || null, map: rest[1] ? JSON.parse(fs.readFileSync(rest[1], 'utf8')) : null })); },
   async apply() {
     const edit = readPlan(need(rest[0], 'plan file')); await ops.ready(need(pid, 'project'));
     const p = ops.savePlan(pid, edit, { by: { via: 'cli' }, request: flags.request ?? null, reply: flags.reply ?? null });

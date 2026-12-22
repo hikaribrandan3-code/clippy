@@ -2,7 +2,7 @@ import { $, api, ask, calm, clock, el, icon, native, onUnpaired, option, post, s
 import * as voice from './voice.js';
 import { assistants, loop, projects, styles } from './library.js';
 
-const STAGE = { queued: 'Waiting for your Mac', uploading: 'Uploading', preparing: 'Preparing your videos', transcribing: 'Listening', watching: 'Watching your videos', studying: 'Studying your reference', planning: 'Planning the edit', looking: 'Looking closer', rendering: 'Rendering', reviewing: 'Checking the result' };
+const STAGE = { queued: 'Waiting for your Mac', uploading: 'Uploading', preparing: 'Preparing your videos', transcribing: 'Listening', watching: 'Watching your videos', studying: 'Studying your reference', planning: 'Planning the edit', looking: 'Looking closer', car: 'Following the car', rendering: 'Rendering', reviewing: 'Checking the result' };
 let project = null;      // what the Mac last told us
 let sending = null;      // a message on its way: { key, text, items, mode, style, error }
 let tray = [];           // attached, not sent: { key, name, kind, role, duration, file, url, thumb, mediaId, sent, error }

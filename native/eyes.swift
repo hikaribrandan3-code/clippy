@@ -1,6 +1,7 @@
 // What is in the picture and the sound, using the models built into macOS. Nothing leaves the Mac.
 //   eyes look  <video> <samples per second>   faces, smiles, people, main subject, visible text, labels
 //   eyes motion <video>                       how far the camera moved between frames
+//   eyes car <folder> <from> <to>             cuts the car out of numbered pictures, and finds a pointing hand
 //   eyes listen <audio>                       laughter, horns, engines, music, applause and similar
 import AVFoundation
 import CoreImage
@@ -92,11 +93,38 @@ func listen(_ path: String) {
   let ears = Ears(); try? a.add(q, withObserver: ears); a.analyze(); emit(ears.out)
 }
 
+/// The biggest thing standing out from the background, as a white-on-black picture, plus where thumb and finger are.
+func car(_ dir: String, _ from: Int, _ to: Int) {
+  let ctx = CIContext(); let gray = CGColorSpace(name: CGColorSpace.linearGray)!; var out: [[String: Any]] = []
+  for n in from...max(from, to) { autoreleasepool {
+    guard let im = CIImage(contentsOf: URL(fileURLWithPath: "\(dir)/\(n).jpg")) else { return }
+    let h = VNImageRequestHandler(ciImage: im); let fg = VNGenerateForegroundInstanceMaskRequest(); let hp = VNDetectHumanHandPoseRequest(); hp.maximumHandCount = 1
+    try? h.perform([fg, hp]); var found: [String: Any] = ["n": n, "area": 0.0]
+    if let o = fg.results?.first {
+      var best = 0.0; var pick: CIImage?
+      for k in o.allInstances {
+        guard let b = try? o.generateScaledMaskForImage(forInstances: IndexSet(integer: k), from: h) else { continue }
+        let m = CIImage(cvPixelBuffer: b); var f = [Float](repeating: 0, count: 4)
+        guard let av = CIFilter(name: "CIAreaAverage", parameters: ["inputImage": m, "inputExtent": CIVector(cgRect: m.extent)])?.outputImage else { continue }
+        ctx.render(av, toBitmap: &f, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
+        if Double(f[0]) > best { best = Double(f[0]); pick = m }
+      }
+      if let m = pick { try? ctx.writePNGRepresentation(of: m, to: URL(fileURLWithPath: "\(dir)/\(n).png"), format: .L8, colorSpace: gray); found["area"] = best }
+    }
+    if let o = hp.results?.first, let p = try? o.recognizedPoint(.indexTip), p.confidence > 0.35, let t = try? o.recognizedPoint(.thumbTip) {
+      found["tip"] = t.confidence > 0.2 ? [r((p.location.x + t.location.x) / 2), r(1 - (p.location.y + t.location.y) / 2)] : [r(p.location.x), r(1 - p.location.y)]
+    }
+    out.append(found)
+  } }
+  emit(out)
+}
+
 let args = CommandLine.arguments
-guard args.count > 2 else { fail("usage: eyes look|motion|listen <file>") }
+guard args.count > 2 else { fail("usage: eyes look|motion|listen|car <file>") }
 switch args[1] {
 case "look": look(args[2], args.count > 3 ? Double(args[3]) ?? 2 : 2)
 case "motion": motion(args[2])
 case "listen": listen(args[2])
+case "car": if args.count > 4, let a = Int(args[3]), let b = Int(args[4]) { car(args[2], a, b) } else { fail("usage: eyes car <folder> <from> <to>") }
 default: fail("unknown command")
 }

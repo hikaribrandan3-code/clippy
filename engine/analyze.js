@@ -27,7 +27,7 @@ export function eyes() {
   return building;
 }
 
-const ask = async (args) => { const bin = await eyes(); if (!bin) return []; try { return JSON.parse((await run(bin, args, { timeout: 15 * 60_000 })).stdout); } catch { return []; } };
+export const ask = async (args) => { const bin = await eyes(); if (!bin) return []; try { return JSON.parse((await run(bin, args, { timeout: 15 * 60_000 })).stdout); } catch { return []; } };
 
 export async function makeProxy(input, out, fps) {
   if (fs.existsSync(out)) return;

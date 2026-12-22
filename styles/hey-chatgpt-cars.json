@@ -1,0 +1,41 @@
+{
+  "name": "Hey ChatGPT Cars",
+  "description": "You talk to ChatGPT on camera and the car changes: windshield banner, new paint, taxi.",
+  "instructions": "For a walk around a car where the person talks to an assistant and the car changes in front of the camera.\nOpen on the car with a short title over the first three seconds, using their words when they give some. Keep the best details of the walk around, two to seven seconds each, and cut the dead time between them.\nThe payoff is the spoken orders. Fill voiceCommands with every one of them: the greeting, each order, the thank you. The glass bar hears the words, a light runs over the car, and the change lands on their \"boom\", their snap, or the moment they finish. Keep that whole stretch in one unbroken, protected clip at normal speed. No punch-ins, freezes, shakes or other effects during it: the car is the effect.\nBanner orders go on the windshield. Colours should look like real car paint, deep rather than neon. A taxi is the joke, so it comes last if they ask for it.\nCaptions run in English with Brazilian Portuguese underneath outside the bar; the bar carries both languages inside it. One short chat comment after the last change, never before it. End on the finished car with a short call to action at the bottom.\nWhen nobody gives a spoken order in the footage but the request asks for a change, make a voiceCommands item at the best clear view of the front of the car, with the request in a few words as said.",
+  "avoid": [
+    "Effects or zooms while the car is changing",
+    "Text at the top while the bar is showing",
+    "Showing a joke about a change before the change happens",
+    "Music, unless asked for",
+    "Noise reduction, which eats engines and street sound"
+  ],
+  "languages": [
+    "en",
+    "pt-BR"
+  ],
+  "aspect": "9:16",
+  "captions": {
+    "enabled": true,
+    "size": "large",
+    "position": "lower_middle",
+    "style": "outline",
+    "font": "impact",
+    "uppercase": true,
+    "animation": "pop",
+    "color": "#ffffff",
+    "emphasis": "#ffe420",
+    "secondColor": "#5ae8ff"
+  },
+  "graphics": {
+    "badge": "WATCH HIKARI",
+    "badgeColor": "#e42322",
+    "recTimer": true,
+    "logo": ""
+  },
+  "colour": {
+    "look": "none",
+    "brightness": 0,
+    "contrast": 0,
+    "saturation": 0
+  }
+}

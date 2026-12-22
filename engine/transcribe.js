@@ -7,6 +7,8 @@ import { envelope, tightenWords } from './audio.js';
 
 export const MODEL = process.env.CLIPPY_WHISPER_MODEL || path.join(HOME, 'models', 'ggml-large-v3-turbo-q5_0.bin');
 
+/** Names speech recognition should spell right: ours, then one per line in data/words.txt. */
+export const names = () => { let own = []; try { own = fs.readFileSync(path.join(HOME, 'words.txt'), 'utf8').split('\n').map((w) => w.trim()).filter(Boolean).slice(0, 40); } catch { /* none yet */ } return [...new Set(['ChatGPT', 'Clippy', 'Watch Hikari', ...own])]; };
 export const transcript = (pid, mediaId) => readJson(store.dir(pid, 'transcripts', `${mediaId}.json`), null);
 export const levelsOf = (pid, mediaId) => readJson(store.dir(pid, 'transcripts', `${mediaId}.levels.json`), []);
 
@@ -48,7 +50,8 @@ export async function transcribe(pid, m, onProgress) {
     const env = await envelope(wav);
     const args = ['-m', MODEL, '-f', wav, '-l', 'auto', '-ojf', '-of', base, '-np', '-pp', '-sns',
       // Whisper tidies speech up unless it sees hesitations in its prompt; Clippy needs to know where they are.
-      '--prompt', 'Um, uh, so, like, you know... hmm. Okay, um, yeah.', '-mc', '0'];
+      // It also spells names the way it has just seen them, so "Hey ChatGPT" is heard as that and not as a guess.
+      '--prompt', `Um, uh, so, like, you know... hmm. Okay, um, yeah. Hey ${names().slice(0, 14).join(', ')}.`, '-mc', '64', '--carry-initial-prompt'];
     if (/large-v3-turbo/.test(MODEL)) args.push('-dtw', 'large.v3.turbo', '-nfa');
     await run(findBin('whisper-cli', 'CLIPPY_WHISPER'), args, { timeout: 30 * 60_000 });
     const raw = readJson(`${base}.json`);
