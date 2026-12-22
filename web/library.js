@@ -5,27 +5,63 @@ const ago = (t) => { const m = (Date.now() - new Date(t)) / 60000; return m < 1 
 export const loop = (src, poster) => { const v = el('video', { src, poster, muted: true, loop: true, playsInline: true, preload: 'none' }); v.setAttribute('muted', ''); watcher.observe(v); return v; };
 const watcher = new IntersectionObserver((all) => { for (const { target, isIntersecting } of all) if (isIntersecting && !matchMedia('(prefers-reduced-motion: reduce)').matches) target.play().catch(() => {}); else target.pause(); }, { threshold: 0.6 });
 
-export async function projects({ current, open, fresh }) {
+/** Everything made so far, from the left: finished videos to save, and the edits they came from. */
+export function library(o, tab = 'videos') {
+  const body = el('div', { className: 'shelf' }); const names = [['videos', 'Videos'], ['edits', 'Edits']];
+  const tabs = names.map(([id, label]) => el('button', { type: 'button', textContent: label, onclick: () => show(id) })); let now = 0;
+  const show = async (id) => { const mine = ++now; tabs.forEach((b, i) => b.setAttribute('aria-pressed', names[i][0] === id)); try { const got = await (id === 'videos' ? videos(o) : projects(o)); if (mine === now) body.replaceChildren(...got); } catch (e) { if (mine === now) body.replaceChildren(el('p', { className: 'note', textContent: e.message })); } };
+  const d = sheet('Library', el('div', { className: 'tabs', aria: { role: 'group', label: 'Show' } }, ...tabs), body); d.classList.add('left'); show(tab); return d;
+}
+const close = () => document.querySelector('dialog.sheet')?.close();
+const named = (e, v) => ({ ...v, name: e.title });
+
+async function videos(o) {
+  const all = await api('library'); const picked = new Map(); let choosing = false;
+  const grid = el('ul', { className: 'grid' }); const bar = el('div', { className: 'chosen', hidden: true }); const search = el('input', { type: 'search', className: 'field', placeholder: 'Search', aria: { label: 'Search your videos' }, oninput: () => draw() });
+  const pick = el('button', { type: 'button', className: 'pill', textContent: 'Select', onclick: () => { choosing = !choosing; picked.clear(); pick.textContent = choosing ? 'Done' : 'Select'; draw(); } });
+  const total = () => { bar.hidden = !picked.size; bar.replaceChildren(...(picked.size ? [o.saveButton([...picked.values()])] : [])); };
+  function draw() {
+    const q = search.value.trim().toLowerCase(); const seen = all.filter((e) => !q || `${e.title} ${e.from || ''}`.toLowerCase().includes(q)); total();
+    grid.replaceChildren(...seen.map((e) => {
+      const v = named(e, e.videos[0]); const more = e.videos.length - 1; const b = el('button', { type: 'button', className: 'film', aria: { label: `${choosing ? 'Select' : 'Open'} ${e.title}, ${clock(v.duration)}` }, onclick: () => { if (!choosing) return film(e, o); if (picked.has(e.project)) picked.delete(e.project); else picked.set(e.project, v); b.setAttribute('aria-pressed', picked.has(e.project)); total(); } },
+        el('span', { className: 'still' }, el('img', { src: v.poster, alt: '', loading: 'lazy' }), el('span', { className: 'time', textContent: clock(v.duration) }), el('i', { className: 'tick' }, icon('check'))), el('b', { textContent: e.title }), el('small', { textContent: [ago(e.madeAt), more ? `${more + 1} versions` : null].filter(Boolean).join(' · ') }));
+      if (choosing) b.setAttribute('aria-pressed', picked.has(e.project)); return el('li', {}, b, !choosing && o.saveButton([v], { small: true }));
+    }));
+    if (!seen.length) grid.replaceChildren(el('li', { className: 'note', textContent: q ? 'Nothing matches.' : 'Finished videos show up here, ready to save.' }));
+  }
+  draw(); return [el('div', { className: 'tools' }, search, all.length > 1 && pick), grid, bar];
+}
+/** One finished video, with every earlier version still there to watch and save. */
+function film(e, o, at = 0) {
+  const v = named(e, e.videos[at]); const d = sheet(e.title, el('div', { className: 'card done' }, o.player(v)), el('div', { className: 'meta', textContent: [`Version ${v.version}`, clock(v.duration), size(v.size), e.from ? `from ${e.from}` : null].filter(Boolean).join(' · ') }), o.saveButton([v]),
+    el('button', { type: 'button', className: 'wide line-only', textContent: 'Change this video', onclick: () => { d.close(); o.open(e.project); } }),
+    e.videos.length > 1 && el('h3', { textContent: 'Versions' }), ...(e.videos.length > 1 ? e.videos.map((x, i) => el('div', { className: 'pair' }, option('play', `Version ${x.version}`, `${clock(x.duration)}, ${ago(x.madeAt)}`, () => film(e, o, i), { on: i === at }), o.saveButton([named(e, x)], { small: true }))) : []),
+    el('button', { type: 'button', className: 'quiet', textContent: 'Back to the library', onclick: () => library(o) }));
+  d.addEventListener('close', () => d.querySelector('video')?.pause());
+}
+
+async function projects(o) {
+  const { current, open, fresh } = o;
   const all = await api('projects'); let only = false;
   const list = el('ul', { className: 'projects' }); const search = el('input', { type: 'search', className: 'field', placeholder: 'Search', aria: { label: 'Search your edits' }, oninput: () => draw() }); const stars = el('button', { type: 'button', className: 'icon star', aria: { label: 'Only favorites', pressed: false }, onclick: () => { only = !only; stars.setAttribute('aria-pressed', only); draw(); } }, icon('star'));
-  const reload = async () => { all.splice(0, all.length, ...await api('projects')); draw(); };
+  const back = () => library(o, 'edits');
   const menu = (p) => sheet(p.title,
-    option(null, 'Rename', null, () => ask('Rename', 'Name', p.title, (title) => post(`projects/${p.id}`, { title }).then(() => projects({ current, open, fresh })))),
-    option(null, p.favorite ? 'Remove from favorites' : 'Add to favorites', null, () => post(`projects/${p.id}`, { favorite: !p.favorite }).then(() => projects({ current, open, fresh })).catch((e) => toast(e.message))),
-    option(null, 'Duplicate', 'Uses almost no extra space', () => post(`projects/${p.id}/duplicate`).then((n) => { d.close(); document.querySelector('dialog.sheet')?.close(); open(n.id); }).catch((e) => toast(e.message))),
+    option(null, 'Rename', null, () => ask('Rename', 'Name', p.title, (title) => post(`projects/${p.id}`, { title }).then(() => { setTimeout(back); }))),
+    option(null, p.favorite ? 'Remove from favorites' : 'Add to favorites', null, () => post(`projects/${p.id}`, { favorite: !p.favorite }).then(back).catch((e) => toast(e.message))),
+    option(null, 'Duplicate', 'Uses almost no extra space', () => post(`projects/${p.id}/duplicate`).then((n) => { close(); open(n.id); }).catch((e) => toast(e.message))),
     option(null, 'Delete', null, () => confirm('Delete this edit?', 'Its footage and versions move to the trash folder on your Mac. You can bring them back from there.', 'Delete', async () => { await api(`projects/${p.id}`, { method: 'DELETE' }); if (p.id === current) fresh(); toast('Moved to the trash folder on your Mac.'); }), { danger: true }));
   function draw() {
     const q = search.value.trim().toLowerCase(); const seen = all.filter((p) => (!only || p.favorite) && (!q || `${p.title} ${p.words}`.toLowerCase().includes(q)));
-    list.replaceChildren(...(seen.length ? seen.map((p) => { const b = el('button', { type: 'button', className: 'project', onclick: () => { d.close(); open(p.id); } }, p.loop ? loop(p.loop, p.thumb) : p.thumb ? el('img', { src: p.thumb, alt: '', loading: 'lazy' }) : el('i', { className: 'none' }), el('span', {}, el('b', { textContent: `${p.favorite ? '★ ' : ''}${p.title}` }), el('small', { textContent: [ago(p.updatedAt), p.state === 'failed' ? 'Needs a retry' : p.state !== 'done' ? 'Editing' : p.versions > 1 ? `${p.versions} versions` : null, p.duration ? clock(p.duration) : null].filter(Boolean).join(' · ') }))); b.setAttribute('aria-current', p.id === current); return el('li', {}, b, el('button', { type: 'button', className: 'icon', aria: { label: `More for ${p.title}` }, onclick: () => menu(p) }, icon('more'))); }) : [el('p', { className: 'note', textContent: q || only ? 'Nothing matches.' : 'Your edits will show up here.' })]));
+    list.replaceChildren(...(seen.length ? seen.map((p) => { const b = el('button', { type: 'button', className: 'project', onclick: () => { close(); open(p.id); } }, p.loop ? loop(p.loop, p.thumb) : p.thumb ? el('img', { src: p.thumb, alt: '', loading: 'lazy' }) : el('i', { className: 'none' }), el('span', {}, el('b', { textContent: `${p.favorite ? '★ ' : ''}${p.title}` }), el('small', { textContent: [ago(p.updatedAt), p.state === 'failed' ? 'Needs a retry' : p.state !== 'done' ? 'Editing' : p.versions > 1 ? `${p.versions} versions` : null, p.duration ? clock(p.duration) : null].filter(Boolean).join(' · ') }))); b.setAttribute('aria-current', p.id === current); return el('li', {}, b, el('button', { type: 'button', className: 'icon', aria: { label: `More for ${p.title}` }, onclick: () => menu(p) }, icon('more'))); }) : [el('p', { className: 'note', textContent: q || only ? 'Nothing matches.' : 'Your edits will show up here.' })]));
   }
-  const d = sheet('Your edits', el('div', { className: 'tools' }, search, stars), el('button', { type: 'button', className: 'wide', textContent: 'New edit', onclick: () => { d.close(); fresh(); } }), list, el('button', { type: 'button', className: 'quiet', textContent: 'Storage', onclick: storage })); draw(); return { reload };
+  draw(); return [el('div', { className: 'tools' }, search, stars), el('button', { type: 'button', className: 'wide', textContent: 'New edit', onclick: () => { close(); fresh(); } }), list, el('button', { type: 'button', className: 'quiet', textContent: 'Storage', onclick: storage })];
 }
 
 async function storage() {
   try {
     const s = await api('storage'); const row = (a, b, c) => el('div', { className: 'line' }, el('span', {}, el('b', { textContent: a }), el('small', { textContent: b })), el('span', { textContent: size(c) }));
-    sheet('Storage on your Mac', row('Free space', 'Left on the Mac', s.free), row('Your originals', 'Never changed or removed', s.originals), row('Finished videos', 'Every version', s.videos), row('Working copies', 'Made again when needed', s.working),
-      el('button', { type: 'button', className: 'wide', textContent: `Clear working copies, ${size(s.working)}`, disabled: s.working < 1e6, onclick: async (e) => { e.target.disabled = true; try { const r = await post('storage'); toast(`Freed ${size(r.freed)}.`); storage(); } catch (x) { toast(x.message); } } }), el('p', { className: 'note', textContent: 'The next change to an older edit takes a little longer after clearing.' }));
+    sheet('Storage on your Mac', row('Free space', 'Left on the Mac', s.free), row('Your originals', 'Never changed or removed', s.originals), row('Finished videos', 'Every version', s.videos), row('Working copies', 'Made again when needed', s.working), s.inUse > 1e6 && row('In use now', 'Working copies of an edit that is running', s.inUse), s.uploads > 1e6 && row('Unfinished uploads', 'Kept so they can carry on. Removed after a week', s.uploads),
+      el('button', { type: 'button', className: 'wide', textContent: s.working < 1e6 ? 'No working copies to clear' : `Clear working copies, ${size(s.working)}`, disabled: s.working < 1e6, onclick: async (e) => { e.target.disabled = true; try { const r = await post('storage'); toast(`Freed ${size(r.freed)}.`); storage(); } catch (x) { toast(x.message); } } }), el('p', { className: 'note', textContent: 'The next change to an older edit takes a little longer after clearing.' }));
   } catch (e) { toast(e.message); }
 }
 

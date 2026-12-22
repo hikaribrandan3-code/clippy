@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { APP_ROOT, HOME, ClippyError, ffmpeg, findBin, readJson, round3, run, writeJson } from './util.js';
+import { APP_ROOT, HOME, ClippyError, ffmpeg, readJson, round3, run, watched, writeJson } from './util.js';
 import * as store from './store.js';
 import { workAudio, workVideo } from './media.js';
 import { listenFor, match } from './sync.js';
@@ -37,7 +37,7 @@ export async function makeProxy(input, out, fps) {
 
 /** Where the picture changes to a different shot, in seconds. */
 export async function shotsOf(video) {
-  const { stderr } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-hide_banner', '-nostdin', '-i', video, '-vf', "select='gt(scene,0.32)',showinfo", '-f', 'null', '-']);
+  const { stderr } = await watched(['-hide_banner', '-nostdin', '-i', video, '-vf', "select='gt(scene,0.32)',showinfo", '-f', 'null', '-'], { stall: 15 * 60_000, log: 4e6 }); // says nothing until it meets a cut, and a long clip has many
   return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((m) => round3(Number(m[1])));
 }
 
@@ -115,7 +115,7 @@ export async function sheet(video, times, out, { columns = 4, width = 270 } = {}
   const dir = fs.mkdtempSync(`${out}.`);
   try {
     // Each frame is its own quick seek; a few at a time keeps the Mac responsive.
-    const jobs = times.map((t, i) => () => run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-y', '-ss', String(t), '-i', video, '-frames:v', '1', '-vf', `scale=${width}:-2`, path.join(dir, `${String(i).padStart(3, '0')}.png`)]));
+    const jobs = times.map((t, i) => () => watched(['-v', 'error', '-nostdin', '-y', '-ss', String(t), '-i', video, '-frames:v', '1', '-vf', `scale=${width}:-2`, path.join(dir, `${String(i).padStart(3, '0')}.png`)]));
     for (let i = 0; i < jobs.length; i += 6) await Promise.all(jobs.slice(i, i + 6).map((j) => j()));
     const { createCanvas, loadImage, GlobalFonts } = await import('@napi-rs/canvas'); if (fs.existsSync(FONT)) GlobalFonts.registerFromPath(FONT, 'Sheet');
     const got = []; for (const [i, t] of times.entries()) { const f = path.join(dir, `${String(i).padStart(3, '0')}.png`); if (fs.existsSync(f)) got.push([t, await loadImage(f)]); }

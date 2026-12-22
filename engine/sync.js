@@ -1,5 +1,5 @@
 // Lining up cameras that filmed the same moment. The recording clocks say roughly where; the sound says exactly.
-import { findBin, round3, run } from './util.js';
+import { round3, watched } from './util.js';
 
 const RATE = 8000, HOP = 80, SIZE = 256; const BANDS = [[5, 9], [9, 14], [14, 20], [20, 28], [28, 40], [40, 56], [56, 80], [80, 120]];
 
@@ -22,7 +22,7 @@ export function onsets(samples) {
   return level.map((l) => { const d = new Float32Array(Math.max(0, n - 5)); let mean = 0; for (let i = 0; i < d.length; i++) mean += d[i] = Math.max(0, l[i + 5] - l[i]); mean /= d.length || 1; return d.map((v) => v - mean); });
 }
 export async function listenFor(audio) {
-  const { stdout } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-i', audio, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], { binary: true });
+  const { stdout } = await watched(['-v', 'error', '-nostdin', '-i', audio, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], { binary: true });
   return onsets(new Int16Array(stdout.buffer, stdout.byteOffset, stdout.length >> 1));
 }
 /** b starts `offset` seconds after a. `near` is what the clocks say, or null when they are missing. */

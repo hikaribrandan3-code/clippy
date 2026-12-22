@@ -1,6 +1,6 @@
 // The sound of a cut: footage joined to the exact sample, then voiceover, music that ducks, and sound effects.
 import fs from 'node:fs';
-import { ClippyError, findBin, run } from './util.js';
+import { ClippyError, watched } from './util.js';
 
 export const RATE = 48000; const FADE = Math.round(RATE * 0.012);
 
@@ -25,7 +25,7 @@ function reader(file) {
 /** Change speed. Steady speech keeps its pitch; short ramps bend like tape, which is how slow motion should sound. */
 async function stretch(data, speed, want) {
   const have = data.length / 2; if (have > RATE * 0.4 && speed >= 0.5 && speed <= 2) {
-    const { stdout } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', '-', '-af', `atempo=${speed}`, '-f', 'f32le', '-'], { input: Buffer.from(data.buffer, data.byteOffset, data.byteLength), binary: true });
+    const { stdout } = await watched(['-v', 'error', '-nostdin', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', '-', '-af', `atempo=${speed}`, '-f', 'f32le', '-'], { input: Buffer.from(data.buffer, data.byteOffset, data.byteLength), binary: true });
     const got = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length - (stdout.length % 8))); const out = new Float32Array(want * 2); out.set(got.subarray(0, out.length)); return out;
   }
   const out = new Float32Array(want * 2);
@@ -74,7 +74,7 @@ export async function mix(t, audio, sound, out) {
       add(base, edges(d, n > 0 && !joined(p, s), q && !joined(s, q)), Math.round(s.at * per), audio.voice);
     }
     if (audio.denoise) {
-      const { stdout } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', '-', '-af', 'highpass=f=70,afftdn=nr=14:nf=-32:tn=1', '-f', 'f32le', '-'], { input: Buffer.from(base.buffer), binary: true });
+      const { stdout } = await watched(['-v', 'error', '-nostdin', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', '-', '-af', 'highpass=f=70,afftdn=nr=14:nf=-32:tn=1', '-f', 'f32le', '-'], { input: Buffer.from(base.buffer), binary: true });
       const clean = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length - (stdout.length % 8))); base.set(clean.subarray(0, base.length));
     }
     for (const l of t.layers) if (l.volume > 0) add(base, edges(open(l.media).read(Math.round(l.source * per), Math.round((l.to - l.from) * per)), true, true), Math.round(l.from * per), l.volume);

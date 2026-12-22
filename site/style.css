@@ -76,6 +76,28 @@ output{float:right}
 .wave i{flex:1;background:black;margin:0 1px;border-radius:3px;transition:flex .5s,margin .5s}
 .wave .gap{background:#aaa}
 .cut .gap{flex:0;margin:0}
+/* Opening the editor. The editor starts with the same picture in the same place, so moving to it does not show. */
+#connect{--ink:#000;--paper:#fff;position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;border-radius:0;background:var(--paper);color:var(--ink);animation:appear .12s ease-out;outline:none}
+#connect::backdrop{background:none;backdrop-filter:none}
+.cut{position:absolute;width:96px;height:86px;left:calc(50vw - 48px);top:calc(50vh - 43px)}
+.cut svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;transform-origin:49.6% 49.4%}
+.cut path{stroke-width:122}.cut circle{stroke-width:70}.cut .pin{fill:var(--paper);stroke:none}
+.going .a{animation:snip-a .34s ease-in-out}.going .b{animation:snip-b .34s ease-in-out}
+.wire{position:absolute;left:calc(50vw - 70px);top:calc(50vh + 78px);width:140px;height:2px;border-radius:2px;overflow:hidden;background:color-mix(in srgb,var(--ink) 16%,transparent)}
+.wire i{display:block;height:100%;background:var(--ink);transform:scaleX(0);transform-origin:left}
+.going .wire i{transform:scaleX(.9);transition:transform 8s cubic-bezier(.08,.7,.2,1)}
+.ready .wire i{transform:scaleX(1);transition:transform .1s ease-out}
+.lost,.leave{display:none}
+.away .wire{display:none}
+.away .lost{display:block;position:absolute;top:calc(50vh + 72px);left:24px;right:24px;text-align:center}
+#connect .lost h2{font-size:24px;margin:0}
+#connect .lost p{text-wrap:balance;font-size:16px;margin:8px auto 22px;color:inherit;opacity:.62}
+#connect .primary{background:var(--ink);color:var(--paper)}
+.away .leave{display:block;position:absolute;right:12px;top:calc(10px + env(safe-area-inset-top));font-size:28px;height:44px;width:44px}
+@keyframes appear{from{opacity:0}}
+@keyframes snip-a{0%,100%{transform:none}45%{transform:rotate(13deg)}75%{transform:rotate(-23deg)}}
+@keyframes snip-b{0%,100%{transform:none}45%{transform:rotate(-13deg)}75%{transform:rotate(23deg)}}
+@media(prefers-color-scheme:dark){#connect{--ink:#fff;--paper:#000}}
 @media(max-width:1023px),(max-height:759px){
 .story,.compare{display:block}
 .stage{padding:0;position:static;height:auto;display:block}
@@ -115,4 +137,5 @@ footer button.primary{display:none}
 @media(prefers-reduced-motion:reduce){
 :root{scroll-behavior:auto}
 *{transition:none!important}
+#connect,.cut svg{animation:none!important}
 }

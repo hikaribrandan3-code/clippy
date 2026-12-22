@@ -38,5 +38,11 @@
 <label>Trim start <output>0.0s</output><input id="trim" type="range" min="0" step=".1" max="3" value="0"></label>
 <button class="primary" id="playTrial">Play preview</button>
 </div></div></dialog>
+<dialog id="connect" aria-label="Opening Clippy">
+<button class="leave" aria-label="Back">×</button>
+<div class="cut" aria-hidden="true"><svg class="a" viewBox="230 280 800 720"><path d="M524 580 952 820"/><circle cx="408" cy="463" r="132"/></svg><svg class="b" viewBox="230 280 800 720"><path d="M524 692 952 462"/><circle cx="408" cy="817" r="132"/><circle class="pin" cx="627" cy="636" r="35"/></svg></div>
+<div class="wire" role="progressbar" aria-label="Connecting to your Mac"><i></i></div>
+<div class="lost" role="alert"><h2>Can’t reach your Mac</h2><p>Check that it’s awake and Clippy is running.</p><button class="primary">Retry</button></div>
+</dialog>
 <audio id="voice" src="voice.mp3?v=sarah" preload="none"></audio>
 </body></html>

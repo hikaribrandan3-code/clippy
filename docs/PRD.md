@@ -38,7 +38,9 @@ If the answer to 3 is "a programmer", the feature is unfinished.
 | Editing by chat | Type or talk from the phone. Cuts pauses, picks moments, reorders, reframes. Each request makes a new version, and older ones can be restored. |
 | Captions and graphics | Styled captions, a second language underneath, titles, chat comments, badge, recording timer, freezes and punch-ins |
 | Understanding footage | Transcript with word times, name spelling, shots, faces, on-screen text, sounds, movement. Two cameras lined up by sound. |
-| Several videos at once | One request can make several separate videos from the same footage |
+| Several videos at once | One request can make several separate videos from the same footage, or cut a long clip into short ones |
+| Ideas | Suggests edits on request, and changes nothing until one is sent |
+| Library | Every finished video and its versions in one place, saved one by one or several at once |
 | Styles, references, memory | Learn a style from a reference, save it, reuse it, remember corrections |
 | Hey ChatGPT: cars | Say it on camera and the paint changes, a banner lands on the windshield, or it becomes a taxi |
 | Hey ChatGPT: displays | Weather, week, emails, browser, game and Clippy float in the room, with real hands in front of them |

@@ -17,6 +17,8 @@ node bin/clippy.js result <project>                  path of the finished video
 
 For several videos from the same footage, run `branch <project> "title"` for each one and `apply` to the project it returns. `watch <project>` makes sheets of frames with times on them: look at them before cutting. `styles` lists saved styles, and `styles <id>` shows one in full.
 
+`suggest <project>` asks the person's assistant for ideas and edits nothing. `split <project> [--count 3] [--seconds 60]` has it cut a long clip into several short videos, each its own project.
+
 Also: `new`, `save-style`, `storage`, `hear`, `connect`, `add <project> <files>`, `transcript` (every word with its number), `schema` (all plan settings, described), `render <project> [version]`, `ask <project> "request"` (uses the person's ChatGPT plan), `retry <project>`. Output is JSON. Errors go to stderr as JSON with exit code 1.
 
 `inspect` is enough to pick up a conversation you were not part of. You are the editor: write the plan yourself, no other AI is needed.
@@ -70,11 +72,16 @@ Beside `projects/`: `styles/` (saved styles with their earlier versions), `memor
 | `engine/room.js`, `screens.js` | Screens that hang in the room: holding their place, hands in front, what each one shows |
 | `engine/styles.js`, `references.js` | Styles, memory, references |
 | `engine/voice.js`, `review.js` | Spoken messages; checking a finished video |
+| `engine/disk.js` | Whether an upload or an edit fits on the disk before it starts |
 | `engine/media.js`, `transcribe.js`, `store.js` | As named |
 | `assistant/index.js` | Provider list. `chatgpt.js`, `claude.js`, and `api.js` for anything that speaks the common chat format. |
 | `server/index.js`, `server/tls.js`, `web/` | The phone screens and the secure address |
+| `web/library.js`, `web/pending.js` | The library drawer; the message kept on the phone until the Mac has it |
+| `site/` | The public page. `open.js` is the Open Clippy button; its last picture and the editor's first (`.arriving` in `web/styles.css`) must stay the same |
 | `ios/` | The iPhone app: a shell around `web/` that adds Photos, sharing and haptics |
 
 To add an assistant, write one file exporting `{ id, label, billing, status, propose }` and list it in `assistant/index.js`. Projects and rendering do not change. Never fall back to a paid API by yourself: a billed provider must be its own entry that the person picks.
+
+Run every ffmpeg through `watched()` in `engine/util.js`, so one that stops moving is ended and the queue goes on.
 
 Run `npm test` after engine changes. Keep borrowed code credited in `NOTICE`.

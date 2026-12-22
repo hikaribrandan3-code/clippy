@@ -1,8 +1,9 @@
 // Every operation the phone app and the CLI share. Neither has its own path to a project or a render.
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, ClippyError, ffmpeg, newId, now, pidAlive, readJson, round3, writeJson } from './util.js';
+import { HOME, ClippyError, diskFull, ffmpeg, newId, now, outOfSpace, pidAlive, readJson, round3, writeJson } from './util.js';
 import * as store from './store.js';
+import * as disk from './disk.js';
 import * as styles from './styles.js';
 import * as references from './references.js';
 import { importFile, prepare, workVideo } from './media.js';
@@ -29,7 +30,7 @@ export async function ready(pid, onStage = () => {}, onStep = () => {}) {
   for (const d of ['work', 'transcripts', 'analysis', 'exports']) fs.mkdirSync(store.dir(pid, d), { recursive: true }); // work/ may have been deleted by hand
   const media = store.get(pid).media; const videos = media.filter((m) => m.kind === 'video');
   if (!videos.length) throw new ClippyError('need_video', 'Add a video first. Photos can go over it, but Clippy needs footage to cut.');
-  const moving = media.filter((m) => m.kind !== 'photo');
+  const moving = media.filter((m) => m.kind !== 'photo'); const fresh = videos.filter((m) => !fs.existsSync(workVideo(pid, m))); if (fresh.length) disk.forEdit(fresh, fresh);
   for (const [i, m] of moving.entries()) await prepare(pid, m, (p) => onStage('preparing', (i + p) / moving.length));
   onStep('prepared', `Prepared ${plural(videos.length, 'video')}`);
   const todo = moving.filter((m) => !transcript(pid, m.id));
@@ -67,7 +68,7 @@ export async function context(pid) {
     videosMadeFromThis: children(pid).map((c) => { const cv = store.currentVersion(c.id); return { id: c.id, title: c.title, ...(cv ? { currentPlan: upgrade(store.plan(c.id, cv).edit) } : {}) }; }),
     namesToSpellRight: names(), projectStyle: p.style || null, savedStyles: all.map((s) => (near(s) ? open(s) : { id: s.id, name: s.name, description: s.description })), rememberedPreferences: styles.memory().map((m) => m.text),
     references: references.list(pid).filter((r) => r.studied || r.kind === 'photo').map((r) => ({ id: r.id, name: r.name, kind: r.kind, measured: r.rhythm })),
-    chat: chat.filter((m) => m.text).slice(-14).map((m) => ({ role: m.role, text: m.text, ...(m.media?.length ? { attached: m.media } : {}), ...(m.references?.length ? { references: m.references, referencesFor: m.referenceMode } : {}) })) };
+    chat: chat.filter((m) => m.text).slice(-14).map((m) => ({ role: m.role, text: m.ideas?.length ? `${m.text}\n${m.ideas.map((x, i) => `${i + 1}. ${x.title}: ${x.request}`).join('\n')}` : m.text, ...(m.media?.length ? { attached: m.media } : {}), ...(m.references?.length ? { references: m.references, referencesFor: m.referenceMode } : {}) })) };
 }
 
 const styleAssets = (pid) => styles.assetsOf(store.get(pid).style);
@@ -88,8 +89,7 @@ export function savePlan(pid, edit, { by, request = null, reply = null, ...more 
 }
 
 export async function renderVersion(pid, version, onProgress, { onCar, markCar } = {}) {
-  const plan = store.plan(pid, version); const disk = fs.statfsSync(HOME);
-  if (disk.bavail * disk.bsize < 1.2 * 1024 ** 3) throw new ClippyError('disk_full', 'Your Mac has less than 1 GB free. Free some space, then try again.');
+  const plan = store.plan(pid, version); disk.forEdit([], [plan.timeline]);
   await ready(pid);
   const result = await render(pid, plan, store.get(pid).media, { onProgress, onCar, markCar, assets: styleAssets(pid) });
   store.update(pid, () => {});
@@ -124,19 +124,26 @@ export function restore(pid, version) {
 
 // ── jobs ────────────────────────────────────────────────────────────────────────────────────────
 
+/** What a button may ask for besides words: ideas only, or a number of short videos (0 lets the assistant choose). */
+function taskOf({ kind, count = 0, seconds = 60 }) {
+  if (kind === 'ideas') return { kind };
+  if (kind === 'shorts' && Number.isInteger(count) && (count === 0 || (count >= 2 && count <= 12)) && seconds >= 3 && seconds <= 600) return { kind, count, seconds };
+  throw new ClippyError('bad_request', 'Clippy does not know how to do that.');
+}
+
 /** Record a request. The message, its media and its job are on disk before any work starts. */
-export function send(pid, { text, media = [], refs = [], referenceMode = 'once', style, clientId = null, providerId = 'chatgpt', check: look = true }) {
+export function send(pid, { text, media = [], refs = [], referenceMode = 'once', style, clientId = null, providerId = 'chatgpt', task = null, check: look = true }) {
   text = String(text || '').trim().slice(0, 12000);
   if (!text) throw new ClippyError('empty', 'Tell Clippy what to do with it.');
   for (const id of media) store.media(pid, id); for (const id of refs) if (!references.list(pid).some((r) => r.id === id)) throw new ClippyError('reference_gone', 'That reference has expired. Add it again.');
   if (!['once', 'save', 'update'].includes(referenceMode)) referenceMode = 'once';
-  if (style) styles.get(style); provider(providerId);
+  if (style) styles.get(style); provider(providerId); task = task && taskOf(task);
   const earlier = clientId && store.chat(pid).find((m) => m.clientId === clientId);
   if (earlier) return store.jobs(pid).find((j) => j.messageId === earlier.id);
   if (store.jobs(pid).some((j) => active(j))) throw new ClippyError('busy', 'Clippy is still working on your last request.');
   const p = store.get(pid);
   if (p.title === 'New edit' || style !== undefined) store.update(pid, (x) => { if (x.title === 'New edit') x.title = text.length > 60 ? `${text.slice(0, 57)}...` : text; if (style !== undefined) x.style = style || null; });
-  const message = store.say(pid, { role: 'user', text, media, clientId, ...(refs.length ? { references: refs, referenceMode } : {}) });
+  const message = store.say(pid, { role: 'user', text, media, clientId, ...(task ? { task } : {}), ...(refs.length ? { references: refs, referenceMode } : {}) });
   store.update(pid, (x) => { for (const m of [...x.media, ...(x.references || [])]) if ([...media, ...refs].includes(m.id)) delete m.draft; });
   const job = store.saveJob(pid, { id: newId('job'), messageId: message.id, provider: providerId, review: look !== false, state: 'queued', stage: 'queued', progress: null, steps: [], attempts: 0, version: null, made: null, error: null, createdAt: now() });
   store.say(pid, { role: 'assistant', jobId: job.id, text: null });
@@ -182,7 +189,7 @@ export async function runJob(pid, jobId) {
     if (!j.made && !j.version) {
       const refs = message?.references || []; if (refs.length) { stage('studying'); for (const id of refs) await references.study(pid, id); step('studied', `Studied ${plural(refs.length, 'reference')}`); }
       stage('planning');
-      const p = await propose(pid, j, (what) => stage('looking', null, what));
+      const p = await propose(pid, j, message?.task || null, (what) => stage('looking', null, what));
       const by = { via: 'app', provider: j.provider, model: p.model };
       let kept = null;
       if (p.newStyle && refs.length && message.referenceMode !== 'once') {
@@ -191,6 +198,7 @@ export async function runJob(pid, jobId) {
       }
       const extra = { ...(p.remember ? { remember: p.remember } : {}), ...(kept ? { savedStyle: kept } : {}) };
       if (p.action === 'reply') return finish({ text: p.reply, ...extra });
+      if (p.action === 'ideas') { step('ideas', `Found ${plural(p.ideas.length, 'idea')}`); return finish({ text: p.reply, ideas: p.ideas, ...extra }); }
       const style = p.styleUsed || store.get(pid).style; if (style) step('styled', `Using ${styles.get(style).name}`);
       if (p.action === 'videos') {
         const made = p.videos.map((v) => {
@@ -224,6 +232,7 @@ export async function runJob(pid, jobId) {
     if (j.made) { for (const one of j.made) store.say(one.project, { role: 'assistant', text: store.plan(one.project, one.version).reply, version: one.version, clientId: `${j.id}:${one.project}` }); return finish({ text: j.reply, videos: j.made.map(({ project, version }) => ({ project, version })), ...j.extra }); }
     return finish({ text: j.reply ?? store.plan(pid, j.version).reply, version: j.version, ...j.extra });
   } catch (e) {
+    if (outOfSpace(e)) e = diskFull();
     const known = e instanceof ClippyError;
     if (!known) console.error(e);
     set({ state: 'failed', progress: null, error: { code: known ? e.code : 'unexpected', message: known ? e.message : 'Something went wrong. Your video and message are saved.', detail: String(e.detail || e.stack || '').slice(0, 2000) } });
@@ -240,9 +249,10 @@ const usedIn = (e) => new Set([...e.clips.map((c) => c.media), ...(e.layers || [
 
 /** Pictures of the footage with times on them. More videos means fewer moments of each. */
 export async function pictures(pid) {
-  const media = store.get(pid).media.filter((m) => m.kind !== 'audio'); const videos = media.filter((m) => m.kind === 'video'); const count = videos.length <= 3 ? 20 : videos.length <= 8 ? 15 : 10; const out = [];
+  const media = store.get(pid).media.filter((m) => m.kind !== 'audio'); const videos = media.filter((m) => m.kind === 'video'); const many = videos.length <= 3 ? 20 : videos.length <= 8 ? 15 : 10; const out = [];
   for (const m of media.slice(0, 18)) {
     if (m.kind === 'photo') { out.push({ what: `${m.id}: photo ${m.name}`, file: store.dir(pid, 'media', `${m.id}.thumb.jpg`) }); continue; }
+    const count = videos.length <= 3 && m.duration > 150 ? 35 : many; // a long clip has more to miss
     const f = store.dir(pid, 'work', `${m.id}.sheet${count}.jpg`); if (!fs.existsSync(f)) await sheet(proxy(pid, m), moments(m.duration, analysisOf(pid, m.id), count), f, { columns: 5, width: 216 });
     out.push({ what: `${m.id}: moments of the video, stamped with source time`, file: f });
   }
@@ -252,18 +262,30 @@ export async function pictures(pid) {
 
 /** Everything wrong with a proposal, whichever kind it is. */
 function proposalProblems(pid, v) {
+  if (v.action === 'ideas') return v.ideas?.length && v.ideas.every((x) => x.title.trim() && x.request.trim()) ? [] : ['action is ideas but there is no usable idea'];
   if (v.action === 'edit') return v.edit ? check(pid, v.edit).problems : ['action is edit but edit is null'];
   if (v.action !== 'videos') return [];
   if (!v.videos.length) return ['action is videos but videos is empty']; if (v.videos.length > 12) return ['at most 12 videos at a time'];
   const mine = new Set(children(pid).map((c) => c.id));
   return v.videos.flatMap((x, i) => { if (x.id && !mine.has(x.id)) return [`videos[${i}].id: ${x.id} was not made from this project; use an empty id for a new video`]; return check(x.id || pid, x.edit).problems.map((p) => `videos[${i}] ${p}`); });
 }
+/** Where an answer misses what a button asked for. `tell` goes back to the assistant, `say` to the person if it stays that way. */
+function missed(pid, v, task) {
+  if (!task || v.action === 'reply') return []; if (task.kind === 'ideas') return v.action === 'ideas' ? [] : [{ tell: 'They only want ideas. Use action ideas and make no edit.' }];
+  if (v.action !== 'videos') return [{ tell: 'Use action videos, one complete edit for each short video.' }]; const out = []; const n = v.videos.length;
+  if (task.count && n !== task.count) out.push({ tell: `They asked for exactly ${task.count} videos and there are ${n}.`, say: `You asked for ${task.count}, and this made ${n}.` });
+  const cuts = v.videos.map((x) => check(x.id || pid, x.edit).timeline); const used = cuts.map((t) => t.segments.map((s) => [s.media, s.from / t.fps, s.to / t.fps]));
+  cuts.forEach((t, i) => {
+    if (t.duration > task.seconds + 0.5) out.push({ tell: `videos[${i}] lasts ${round3(t.duration)} s after cutting and may last at most ${task.seconds} s.`, say: `“${v.videos[i].title}” runs ${Math.floor(Math.round(t.duration) / 60)}:${String(Math.round(t.duration) % 60).padStart(2, '0')}, longer than you asked.` });
+    for (let k = 0; k < i; k++) { const same = used[i].reduce((sum, [m, a, b]) => sum + used[k].reduce((q, [m2, c, d]) => q + (m === m2 ? Math.max(0, Math.min(b, d) - Math.max(a, c)) : 0), 0), 0); if (same > 0.75) out.push({ tell: `videos[${i}] repeats ${round3(same)} s that is already in videos[${k}].`, say: `“${v.videos[i].title}” shares a moment with “${v.videos[k].title}”.` }); }
+  }); return out;
+}
 /** Ask for an edit. The assistant may look closer at the footage twice, and gets one chance to repair a bad plan. */
-async function propose(pid, j, onLook) {
+async function propose(pid, j, task, onLook) {
   const who = provider(j.provider); const c = await context(pid); const images = await pictures(pid); let repair = null; let looks = 0; const closer = [];
   try {
     for (let i = 0; i < 5; i++) {
-      const { value, model } = await who.propose({ prompt: buildPrompt(c, images, { repair, mayLook: looks < 2 }), schema: PROPOSAL_SCHEMA, images: images.map((x) => x.file) });
+      const { value, model } = await who.propose({ prompt: buildPrompt(c, images, { repair, mayLook: looks < 2, task }), schema: PROPOSAL_SCHEMA, images: images.map((x) => x.file) });
       if (value.action === 'look' && looks < 2) {
         looks++; onLook(plural(value.look.length || 1, 'moment'));
         for (const l of value.look.slice(0, 4)) { const m = c.media.find((x) => x.id === l.media && x.kind === 'video'); if (!m) continue; const from = Math.max(0, Math.min(l.from, m.duration - 0.2)); const to = Math.min(m.duration, Math.max(l.to, from + 0.2)); const n = 15; const f = store.dir(pid, 'work', `look-${j.id}-${closer.length}.jpg`); await sheet(proxy(pid, m), Array.from({ length: n }, (_, k) => round3(from + ((to - from) * (k + 0.5)) / n)), f, { columns: 5, width: 288 }); closer.push(f); images.push({ what: `${m.id}: closer look at ${round3(from)} to ${round3(to)} s`, file: f }); }
@@ -272,7 +294,10 @@ async function propose(pid, j, onLook) {
       if (value.styleUsed && !styles.list().some((s) => s.id === value.styleUsed)) value.styleUsed = '';
       if (value.styleUsed && value.action === 'edit') store.update(pid, (p) => { p.style = value.styleUsed; });
       const problems = value.action === 'look' ? ['No more looking. Make the edit with what you have seen.'] : proposalProblems(pid, value);
-      if (!problems.length) return { ...value, model };
+      const short = problems.length ? [] : missed(pid, value, task);
+      // Good videos that miss a number are better than none, so after one repair they are kept and the reply says so.
+      if (!problems.length && (!short.length || (repair && short.every((x) => x.say)))) return { ...value, reply: [value.reply, ...short.map((x) => x.say)].join(short.length > 1 ? '\n' : ' ').trim(), model };
+      problems.push(...short.map((x) => x.tell));
       if (repair) throw new ClippyError('bad_plan', 'The assistant could not make a workable edit from that. Try again, or say it another way.', problems.join('\n'));
       repair = { problems, last: value };
     }
@@ -305,9 +330,12 @@ async function judge({ project: pid, version }, providerId, request, { quick = f
 
 // ── looking after the library ───────────────────────────────────────────────────────────────────
 const sizeOf = (d) => { let n = 0; if (fs.existsSync(d)) for (const f of fs.readdirSync(d, { withFileTypes: true })) { const x = path.join(d, f.name); if (f.isDirectory()) n += sizeOf(x); else { const s = fs.statSync(x); n += s.size / s.nlink; } } return n; };
+/** Bytes of uploads that have not finished. They are never cleared by hand, only when a week old. */
+const arriving = (pid) => { const d = store.dir(pid, 'work'); return fs.existsSync(d) ? fs.readdirSync(d).filter((f) => /^up_/.test(f)).reduce((n, f) => n + fs.statSync(path.join(d, f)).size, 0) : 0; };
+/** `working` is exactly what clean() would free right now. */
 export function storage() {
-  const disk = fs.statfsSync(HOME); const projects = store.list().map((p) => ({ id: p.id, title: p.title, originals: sizeOf(store.dir(p.id, 'media')), videos: sizeOf(store.dir(p.id, 'exports')), working: sizeOf(store.dir(p.id, 'work')) }));
-  return { free: disk.bavail * disk.bsize, originals: projects.reduce((n, p) => n + p.originals, 0), videos: projects.reduce((n, p) => n + p.videos, 0), working: projects.reduce((n, p) => n + p.working, 0), projects: projects.sort((a, b) => b.originals + b.videos + b.working - a.originals - a.videos - a.working) };
+  const projects = store.list().map((p) => { const uploads = arriving(p.id); const work = sizeOf(store.dir(p.id, 'work')) - uploads; const busy = store.jobs(p.id).some(active); return { id: p.id, title: p.title, originals: sizeOf(store.dir(p.id, 'media')), videos: sizeOf(store.dir(p.id, 'exports')), working: busy ? 0 : work, inUse: busy ? work : 0, uploads }; });
+  return { free: disk.free(), inUse: projects.reduce((n, p) => n + p.inUse, 0), uploads: projects.reduce((n, p) => n + p.uploads, 0), originals: projects.reduce((n, p) => n + p.originals, 0), videos: projects.reduce((n, p) => n + p.videos, 0), working: projects.reduce((n, p) => n + p.working, 0), projects: projects.sort((a, b) => b.originals + b.videos + b.working - a.originals - a.videos - a.working) };
 }
 /** Free space without losing anything: only copies Clippy can make again. Uploads in progress are left alone. */
 export function clean() {

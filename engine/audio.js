@@ -1,13 +1,13 @@
 // Where the speech is. The speech-relative threshold, breath padding and expected word length are
 // adapted from Montaj's lib/speech_energy.py (MIT, see NOTICE).
-import { findBin, round3, run } from './util.js';
+import { round3, watched } from './util.js';
 
 export const FRAME = 0.01;
 const SILENT = -120;
 
 /** RMS level in dB for every 10 ms. */
 export async function envelope(wav) {
-  const { stdout } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-i', wav, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { binary: true });
+  const { stdout } = await watched(['-v', 'error', '-nostdin', '-i', wav, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { binary: true });
   return levels(new Int16Array(stdout.buffer, stdout.byteOffset, stdout.length >> 1));
 }
 export function levels(samples, hop = 160) {

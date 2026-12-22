@@ -1,10 +1,12 @@
 import { $, api, ask, calm, clock, el, icon, native, onUnpaired, option, post, sheet, tap, tellPhone, toast, uid, wait } from './ui.js';
 import * as voice from './voice.js';
-import { assistants, loop, projects, styles } from './library.js';
+import * as pending from './pending.js';
+import { assistants, library, loop, styles } from './library.js';
 
 const STAGE = { queued: 'Waiting for your Mac', uploading: 'Uploading', preparing: 'Preparing your videos', transcribing: 'Listening', watching: 'Watching your videos', studying: 'Studying your reference', planning: 'Planning the edit', looking: 'Looking closer', car: 'Following the movement', rendering: 'Rendering', reviewing: 'Checking the result' };
 let project = null;      // what the Mac last told us
-let sending = null;      // a message on its way: { key, text, items, mode, style, error }
+let sending = null;      // a message on its way: { key, project, text, items, mode, style, task, error }. pending.js keeps a copy
+const parked = new Map(); // messages still on their way in edits that are not open now, with their files: project id or 'new' to message
 let tray = [];           // attached, not sent: { key, name, kind, role, duration, file, url, thumb, mediaId, sent, error }
 let mode = 'once';       // what references are for
 let style;               // chosen for the next message: undefined unchanged, null none, or { id, name }
@@ -24,23 +26,23 @@ function paint(n, sig, build) { if (n.dataset.sig === sig) return false; n.datas
 
 const BADGE = { reference: 'Reference', voiceover: 'Voiceover', music: 'Music', brand: 'Brand' };
 function shot(a) {
-  const picture = a.kind === 'audio' ? el('div', { className: 'sound' }, icon(a.role === 'voiceover' ? 'mic' : 'music'), el('small', { textContent: a.name })) : a.url ? (a.kind === 'video' ? el('video', { src: `${a.url}#t=0.1`, muted: true, playsInline: true, preload: 'metadata' }) : el('img', { src: a.url, alt: a.name })) : el('img', { src: a.thumb, alt: a.name || '' });
+  const picture = a.kind === 'audio' ? el('div', { className: 'sound' }, icon(a.role === 'voiceover' ? 'mic' : 'music'), el('small', { textContent: a.name })) : a.url ? (a.kind === 'video' ? el('video', { src: `${a.url}#t=0.1`, muted: true, playsInline: true, preload: 'metadata' }) : el('img', { src: a.url, alt: a.name })) : a.thumb ? el('img', { src: a.thumb, alt: a.name || '' }) : el('div', { className: 'sound' }, icon('media'), el('small', { textContent: a.name || '' }));
   return el('div', { className: 'shot' }, picture, BADGE[a.role] && el('span', { className: 'role', textContent: BADGE[a.role] }), a.duration ? el('span', { className: 'time', textContent: clock(a.duration) }) : null);
 }
 function drawMe(key, text, media, order) {
   const n = row(key, 'me', order); const many = media.length > 6;
-  paint(n, JSON.stringify([text, media.length]), () => [media.length ? el('div', { className: `shots ${many ? 'many' : ''}` }, media.map(shot)) : null, bubble(text)]);
+  paint(n, JSON.stringify([text, media.length, media.filter((a) => a.url || a.thumb || a.kind === 'audio').length]), () => [media.length ? el('div', { className: `shots ${many ? 'many' : ''}` }, media.map(shot)) : null, bubble(text)]);
 }
 function bubble(text) { const b = el('div', { className: 'bubble', textContent: text }); if (text.length < 420) return b; b.classList.add('long'); const more = el('button', { type: 'button', className: 'quiet', textContent: 'Show all', onclick: () => { b.classList.toggle('long'); more.textContent = b.classList.contains('long') ? 'Show all' : 'Show less'; } }); return el('div', { className: 'longer' }, b, more); }
 
-function drawWork(n, { stage, detail, progress, steps = [], error, code, onRetry }) {
+function drawWork(n, { stage, detail, progress, steps = [], error, code, title = 'That didn’t finish', action = 'Try again', hold = true, onRetry, onEdit }) {
   let card = n.querySelector('.card');
   if (!card) { card = el('div', { className: 'card' }); n.replaceChildren(card); }
   if (error) {
     if (card.dataset.kind === `failed:${error}`) return;
     card.dataset.kind = `failed:${error}`;
-    const again = (e) => { e.target.disabled = true; onRetry(); };
-    card.replaceChildren(el('div', { className: 'work failed' }, el('h3', { textContent: 'That didn’t finish' }), el('p', { textContent: error }), el('button', { type: 'button', className: 'wide', textContent: 'Try again', onclick: again }),
+    const again = (e) => { e.target.disabled = hold; onRetry(); };
+    card.replaceChildren(el('div', { className: 'work failed' }, el('h3', { textContent: title }), el('p', { textContent: error }), el('button', { type: 'button', className: 'wide', textContent: action, onclick: again }), onEdit && el('button', { type: 'button', className: 'quiet', textContent: 'Edit the message', onclick: onEdit }),
       ['plan_limit', 'signed_out', 'not_connected', 'assistant_failed'].includes(code) && el('button', { type: 'button', className: 'quiet', textContent: 'Use another assistant', onclick: () => pickAssistant() })));
     return;
   }
@@ -71,20 +73,24 @@ function drawVideo(n, v, latest, m) {
     n.append(el('div', { className: 'meta' }, el('span', { textContent: `Version ${v.version} · ${clock(v.duration)}` }), el('button', { type: 'button', className: 'icon', aria: { label: `More for version ${v.version}` }, onclick: () => versionMenu(v) }, icon('more'))));
     n.append(...extras(m));
   }
-  const has = n.querySelector('.save');
-  if (latest && !has) n.querySelector('.meta').after(saveButton([v])); else if (!latest && has) has.remove();
+  // The newest gets the big button. Older ones keep a small one, so nothing sent earlier becomes impossible to save.
+  const has = n.querySelector('.save'); if (has && has.classList.contains('small') === !latest) return;
+  has?.remove(); n.querySelector('.meta').after(saveButton([v], { small: !latest }));
 }
 /** Quiet offers under a result: a saved style, or a preference worth keeping. */
 function extras(m) {
   const out = []; if (m.savedStyle) out.push(el('p', { className: 'offer' }, el('span', { textContent: `Saved the style ${m.savedStyle.name}.` })));
   const seen = `clippy-offer-${m.id}`;
   if (m.remember && !localStorage.getItem(seen)) { const done = () => { localStorage.setItem(seen, '1'); box.remove(); }; const box = el('div', { className: 'offer' }, el('span', { textContent: m.remember }), el('button', { type: 'button', className: 'pill', textContent: 'Remember this', onclick: async () => { try { await post('memory', { text: m.remember, style: project.style?.id }); toast(project.style ? `Added to ${project.style.name}.` : 'Clippy will remember that.'); done(); } catch (e) { toast(e.message); } } }), el('button', { type: 'button', className: 'icon', aria: { label: 'No thanks' }, onclick: done }, icon('x'))); out.push(box); }
+  if (m.ideas?.length) out.push(el('div', { className: 'card ideas' }, ...m.ideas.map((x) => option('idea', x.title, x.why, () => write(x.request, 'Change it if you like, then send it.')))));
   return out;
 }
+/** Put words in the box for the person to send, keeping what they had started. */
+function write(text, note) { const t = $('text'); t.value = [t.value.trim(), text].filter(Boolean).join('\n'); localStorage.setItem(draft(), t.value); grow(); refreshSend(); hint(note); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
 function drawSet(n, m) {
   paint(n, `set${JSON.stringify(m.videos.map((v) => [v.project, v.info.version, v.title]))}`, () => [m.text && el('div', { className: 'said', textContent: m.text }),
-    el('div', { className: 'card set' }, el('h3', { textContent: `${m.videos.length} ${m.videos.length === 1 ? 'video' : 'videos'} ready` }), ...m.videos.map((v) => el('button', { type: 'button', className: 'item', aria: { label: `Play ${v.title}, ${clock(v.info.duration)}` }, onclick: () => watch(v) }, v.info.loop ? loop(v.info.loop, v.info.poster) : el('img', { src: v.info.poster, alt: '' }), el('b', { textContent: v.title }), el('span', { textContent: clock(v.info.duration) }), icon('play')))),
-    saveButton(m.videos.map((v) => ({ ...v.info, name: v.title }))), ...extras(m)]);
+    el('div', { className: 'card set' }, el('h3', { textContent: `${m.videos.length} ${m.videos.length === 1 ? 'video' : 'videos'} ready` }), ...m.videos.map((v) => el('div', { className: 'pair' }, el('button', { type: 'button', className: 'item', aria: { label: `Play ${v.title}, ${clock(v.info.duration)}` }, onclick: () => watch(v) }, v.info.loop ? loop(v.info.loop, v.info.poster) : el('img', { src: v.info.poster, alt: '' }), el('b', { textContent: v.title }), el('span', { textContent: clock(v.info.duration) }), icon('play')), saveButton([{ ...v.info, name: v.title }], { small: true })))),
+    (native || canShare) && saveButton(m.videos.map((v) => ({ ...v.info, name: v.title }))), ...extras(m)]);
 }
 function watch(v) { const d = sheet(v.title, el('div', { className: 'card done' }, player(v.info)), el('div', { className: 'meta', textContent: `Version ${v.info.version} · ${clock(v.info.duration)}` }), saveButton([{ ...v.info, name: v.title }]), el('button', { type: 'button', className: 'wide line-only', textContent: 'Change this video', onclick: () => { d.close(); open(v.project).then(() => $('text').focus(), (e) => toast(e.message)); } })); d.addEventListener('close', () => d.querySelector('video')?.pause()); }
 function versionMenu(v) {
@@ -122,8 +128,9 @@ function draw(scroll = false) {
     }
   }
   if (sending && !project?.chat.some((m) => m.clientId === sending.key)) {
-    grew ||= !nodes.has(sending.key); drawMe(sending.key, sending.text, sending.items, use(sending.key)); const total = sending.items.reduce((n, a) => n + (a.file?.size || 0), 0); const waiting = sending.items.some((a) => !a.mediaId);
-    drawWork(row(`${sending.key}:card`, 'it', use(`${sending.key}:card`)), { stage: waiting ? 'uploading' : 'queued', progress: waiting && total ? sending.items.reduce((n, a) => n + (a.file ? (a.mediaId ? a.file.size : a.sent || 0) : 0), 0) / total : null, error: sending.error, onRetry: () => deliver() });
+    const big = (a) => a.file?.size ?? a.size ?? 0; const gone = pending.lost(sending); const known = (a) => (a.url || !a.mediaId ? a : { ...project?.media.find((m) => m.id === a.mediaId), ...a });
+    grew ||= !nodes.has(sending.key); drawMe(sending.key, sending.text, sending.items.map(known), use(sending.key)); const total = sending.items.reduce((n, a) => n + big(a), 0); const waiting = sending.items.some((a) => !a.mediaId);
+    drawWork(row(`${sending.key}:card`, 'it', use(`${sending.key}:card`)), { stage: waiting ? 'uploading' : 'queued', progress: waiting && total ? sending.items.reduce((n, a) => n + (a.mediaId ? big(a) : a.sent || 0), 0) / total : null, error: sending.error, onEdit: takeBack, ...(gone.length && sending.error ? { title: gone.length > 1 ? 'Choose your files again' : 'Choose your file again', action: 'Choose again', hold: false, onRetry: reclaim } : { onRetry: () => deliver() }) });
   }
   for (const [k, n] of nodes) if (!keep.has(k)) { n.remove(); nodes.delete(k); }
   $('empty').hidden = keep.size > 0;
@@ -141,52 +148,80 @@ function follow(soon = false) {
 }
 async function refresh() {
   const id = project?.id; if (!id) return;
-  try { const next = await api(`projects/${id}`); if (project?.id === id) { project = next; if (offline) { offline = false; hint(''); pump(); } draw(); } }
+  try { const next = await api(`projects/${id}`); if (project?.id === id) { project = next; if (sending && next.chat.some((m) => m.clientId === sending.key)) { settled(sending); sending = null; } if (offline) { offline = false; hint(''); pump(); } draw(); } }
   catch (e) { if (e.offline) { offline = true; hint('Reconnecting to your Mac...'); } }
   follow();
 }
 document.addEventListener('visibilitychange', () => { follow(true); if (!document.hidden) pump(); });
 
 const draft = () => `clippy-draft-${project?.id || 'new'}`;
-function leave() { clearTimeout(timer); localStorage.setItem(draft(), $('text').value); sending = null; tray.forEach((a) => a.url && URL.revokeObjectURL(a.url)); tray = []; mode = 'once'; style = undefined; nodes.forEach((n) => n.remove()); nodes.clear(); hint(''); }
-function enter() { $('text').value = localStorage.getItem(draft()) || ''; grow(); tray = (project?.media || []).filter((m) => m.draft).map((m) => ({ ...m, key: m.id, mediaId: m.id })); drawTray(); }
-async function open(id) { const next = await api(`projects/${id}`); leave(); project = next; localStorage.setItem('clippy-project', id); enter(); draw('jump'); follow(); }
-function fresh() { leave(); project = null; localStorage.removeItem('clippy-project'); enter(); draw(); }
+function leave() { clearTimeout(timer); localStorage.setItem(draft(), $('text').value); if (sending) parked.set(sending.project || 'new', sending); sending = null; tray.forEach((a) => a.url && URL.revokeObjectURL(a.url)); tray = []; mode = 'once'; style = undefined; nodes.forEach((n) => n.remove()); nodes.clear(); hint(''); }
+function enter() { $('text').value = localStorage.getItem(draft()) || ''; grow(); tray = (project?.media || []).filter((m) => m.draft).map((m) => ({ ...m, key: m.id, mediaId: m.id })); bringBack(); drawTray(); }
+async function open(id, how) { const next = await api(`projects/${id}`, how); leave(); project = next; localStorage.setItem('clippy-project', id); enter(); draw('jump'); follow(); }
+function fresh() { if (sending?.error && !sending.project) return takeBack(); leave(); project = null; localStorage.removeItem('clippy-project'); enter(); draw(); }
 
 // ── sending ─────────────────────────────────────────────────────────────────
 function refreshSend() { $('send').disabled = !$('text').value.trim() || working() || (sending && !sending.error); }
 function hint(t) { $('hint').textContent = t; $('hint').hidden = !t; }
 
 $('composer').addEventListener('submit', (e) => {
-  e.preventDefault(); const text = $('text').value.trim();
-  if ($('send').disabled || !text) return;
-  if (!tray.some((a) => a.kind === 'video' && a.role === 'footage') && !project?.media.some((m) => m.kind === 'video' && m.role === 'footage' && !m.draft)) return hint('Tap + to add a video first.');
-  sending = { key: uid(), text, items: tray, mode, style, error: null }; localStorage.removeItem(draft());
-  tray = []; mode = 'once'; style = undefined; $('text').value = ''; $('text').blur(); grow(); hint(''); drawTray(); draw(true); tap(); deliver();
+  e.preventDefault(); const text = $('text').value.trim(); if (!$('send').disabled && text) submit(text);
 });
+function submit(text, task = null) {
+  if (working() || (sending && !sending.error)) return hint('Clippy is still working on your last request.');
+  if (sending) return hint('Your last message has not been sent yet. Try it again, or edit it first.');
+  if (!tray.some((a) => a.kind === 'video' && a.role === 'footage') && !project?.media.some((m) => m.kind === 'video' && m.role === 'footage' && !m.draft)) return hint('Tap + to add a video first.');
+  sending = { key: uid(), project: project?.id || null, text, items: tray, mode, style, task, error: null }; pending.remember(sending); localStorage.removeItem(draft()); // written down before the box is emptied
+  tray = []; mode = 'once'; style = undefined; $('text').value = ''; $('text').blur(); grow(); hint(''); drawTray(); draw(true); tap(); deliver();
+}
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); $('composer').requestSubmit(); } });
 
 /** Wait for the uploads, then hand over. Safe to call again after any failure: finished pieces are not sent twice. */
 async function deliver() {
-  const s = sending; s.error = null; s.items.forEach((a) => { a.error = null; }); draw();
+  const s = sending; s.error = null; s.items.forEach((a) => { a.error = null; }); const gone = pending.lost(s); if (gone.length) s.error = pending.ask(gone); draw(); if (gone.length) return;
   try {
     const pid = await home(); const of = (role) => s.items.filter((a) => (a.role === 'reference') === role);
     await pump(); const bad = s.items.find((a) => !a.mediaId); if (bad) throw bad.error || new Error('An upload did not finish.');
-    const next = await post(`projects/${pid}/messages`, { text: s.text, media: of(false).map((a) => a.mediaId), references: of(true).map((a) => a.mediaId), referenceMode: s.mode, ...(s.style !== undefined ? { style: s.style?.id || null } : {}), clientId: s.key, provider });
+    const next = await post(`projects/${pid}/messages`, { text: s.text, media: of(false).map((a) => a.mediaId), references: of(true).map((a) => a.mediaId), referenceMode: s.mode, ...(s.style !== undefined ? { style: s.style?.id || null } : {}), ...(s.task ? { task: s.task } : {}), clientId: s.key, provider }); settled(s);
     if (sending !== s) return;
     project = next; sending = null; draw(); follow();
   } catch (e) { if (sending === s) { s.error = e.message; draw(); } }
 }
+const settled = (s) => { pending.forget(s); for (const [k, x] of parked) if (x.key === s.key) parked.delete(k); };
+/** Something sent earlier that never reached the Mac: carry on with what is there, and ask only for files that are not. */
+function bringBack() {
+  const at = project?.id || 'new'; const s = parked.get(at) || pending.read(project?.id); parked.delete(at); if (!s) return;
+  if (project?.chat.some((m) => m.clientId === s.key)) return settled(s);
+  sending = s; const mine = () => { tray = tray.filter((a) => !s.items.some((b) => b.mediaId && b.mediaId === a.mediaId)); }; mine();
+  (async () => {
+    for (const a of pending.lost(s).filter((x) => x.upload && s.project)) try { const state = await api(`projects/${s.project}/uploads/${a.upload.id}`); a.sent = state.received; if (state.media) a.mediaId = state.media.id; } catch (e) { if (e.status === 404) a.upload = null; }
+    if (sending !== s) return; mine(); pending.remember(s); drawTray(); deliver();
+  })();
+}
+/** Back into the box, with everything that did arrive. */
+function takeBack() {
+  const s = sending; if (!s) return; settled(s); sending = null; const have = s.items.filter((a) => a.mediaId || a.file).map((a) => (a.url || !a.mediaId ? a : { ...project?.media.find((m) => m.id === a.mediaId), ...a })); have.forEach((a) => { a.error = null; });
+  tray = [...have, ...tray]; mode = s.mode; if ('style' in s) style = s.style; const t = $('text'); t.value = [s.text, t.value.trim()].filter(Boolean).join('\n'); localStorage.setItem(draft(), t.value); grow(); drawTray(); draw(); pump(); t.focus();
+}
+let reclaiming = false;
+function reclaim() { const gone = pending.lost(sending); reclaiming = true; choose('footage', gone.every((a) => a.kind === 'audio') ? 'audio/*' : 'video/*,image/*,audio/*', { one: gone.length === 1 }); }
+function reclaimed(files) {
+  const s = sending; if (!s || !files.length) return; const pairs = pending.match(files, pending.lost(s));
+  for (const [f, a] of pairs) { if (a.upload && a.size !== f.size) { a.upload = null; a.sent = 0; } Object.assign(a, { file: f, size: f.size, url: URL.createObjectURL(f) }); }
+  if (!pairs.length) hint('Those are not the files that were being sent.'); else hint(''); pending.remember(s); deliver();
+}
 let making = null;
-async function home() { if (project) return project.id; making ??= post('projects').then((p) => { if (!project) { localStorage.setItem(`clippy-draft-${p.id}`, $('text').value); localStorage.removeItem('clippy-draft-new'); project = p; localStorage.setItem('clippy-project', p.id); } return project.id; }).finally(() => { making = null; }); return making; }
+async function home() { if (project) return project.id; making ??= post('projects').then((p) => { if (!project) { localStorage.setItem(`clippy-draft-${p.id}`, $('text').value); localStorage.removeItem('clippy-draft-new'); project = p; localStorage.setItem('clippy-project', p.id); if (sending && !sending.project) { sending.project = p.id; pending.remember(sending); } } return project.id; }).finally(() => { making = null; }); return making; }
 
 /** Uploads start as soon as something is attached, one at a time, so they run while the person is still talking. */
 let pumping = null;
-function pump() { pumping ??= (async () => { for (;;) { const a = [...(sending?.items || []), ...tray].find((x) => x.file && !x.mediaId && !x.error); if (!a) break; try { const pid = await home(); a.mediaId = await upload(pid, a); a.removed && api(`projects/${pid}/${a.role === 'reference' ? 'references' : 'media'}/${a.mediaId}`, { method: 'DELETE' }).catch(() => {}); } catch (e) { a.error = e; } progress(a); } })().finally(() => { pumping = null; }); return pumping; }
+function pump() { pumping ??= (async () => { for (;;) { const a = [...(sending?.items || []), ...tray].find((x) => x.file && !x.mediaId && !x.error); if (!a) break; try { const pid = await home(); a.mediaId = await upload(pid, a); noted(a); a.removed && api(`projects/${pid}/${a.role === 'reference' ? 'references' : 'media'}/${a.mediaId}`, { method: 'DELETE' }).catch(() => {}); } catch (e) { a.error = e; } progress(a); } })().finally(() => { pumping = null; }); return pumping; }
+const noted = (a) => { if (sending?.items.includes(a)) pending.remember(sending); };
 function progress(a) { if (sending?.items.includes(a)) draw(); const n = $('tray').querySelector(`[data-key="${a.key}"]`); if (n) { n.style.setProperty('--up', a.mediaId ? 1 : (a.sent || 0) / a.file.size); n.classList.toggle('sent', !!a.mediaId); n.classList.toggle('stuck', !!a.error); } }
 async function upload(pid, a) {
-  a.upload ??= await post(`projects/${pid}/uploads`, { name: a.file.name, size: a.file.size, role: a.role });
-  const path = `projects/${pid}/uploads/${a.upload.id}`; let state = await api(path); let tries = 0;
+  const begin = async () => { a.upload = await post(`projects/${pid}/uploads`, { name: a.file.name, size: a.file.size, role: a.role }); noted(a); }; if (!a.upload) await begin();
+  const at = () => `projects/${pid}/uploads/${a.upload.id}`; let state; try { state = await api(at()); } catch (e) { if (e.status !== 404) throw e; await begin(); state = await api(at()); } // too old, so from the start
+  const path = at(); let tries = 0;
   while (!state.media) {
     if (a.removed) return null; a.sent = state.received; progress(a);
     try { state = await api(`${path}?offset=${state.received}`, { method: 'PUT', raw: a.file.slice(state.received, state.received + a.upload.chunk) }); tries = 0; }
@@ -199,23 +234,34 @@ async function retryJob(id) { try { project = await post(`projects/${project.id}
 // ── attachments ─────────────────────────────────────────────────────────────
 const picker = $('files'); let picking = 'footage'; let swapping = null;
 function choose(role, accept, more = {}) { picking = role; picker.accept = accept; picker.multiple = !more.one; if (more.camera) picker.setAttribute('capture', 'environment'); else picker.removeAttribute('capture'); picker.click(); }
-$('add').onclick = () => {
+$('add').onclick = () => { reclaiming = false;
   const d = sheet('Add', ...[
     ['media', 'Photos and videos', null, () => choose('footage', 'video/*,image/*')], ['camera', 'Camera', null, () => choose('footage', 'video/*,image/*', { camera: true, one: true })],
     ['reference', 'Add reference', 'Something to copy the style of', () => choose('reference', 'video/*,image/*,audio/*')], ['mic', 'Record voiceover', null, () => voice.start({ purpose: 'voiceover', onFile: (f) => attach([f], 'voiceover') })],
-    ['music', 'Audio and music', null, () => choose('music', 'audio/*,.mp3,.m4a,.wav')], ['brand', 'Brand assets', 'A logo or picture', () => choose('brand', 'image/*')],
+    ...(filmed() ? [['idea', 'Suggest edits', 'Ideas for this footage', suggest], ['split', 'Make short videos', 'Cut a long clip into several', shorts]] : []), ['music', 'Audio and music', null, () => choose('music', 'audio/*,.mp3,.m4a,.wav')], ['brand', 'Brand assets', 'A logo or picture', () => choose('brand', 'image/*')],
     ['style', 'Saved editing styles', style?.name || (style === undefined && project?.style?.name) || null, () => styles({ current: style === undefined ? project?.style?.id : style?.id, choose: (s) => { style = s && { id: s.id, name: s.name }; drawTray(); } }).catch((e) => toast(e.message))], ['file', 'Files', null, () => choose('footage', '*/*')],
   ].map(([i, label, note, go]) => option(i, label, note, () => { d.close(); go(); })));
 };
+const footage = (list) => list.filter((m) => m.kind === 'video' && m.role === 'footage');
+const filmed = () => footage([...tray, ...(project?.media || []).filter((m) => !m.draft)]).length > 0;
+const own = () => $('text').value.trim();
+/** Two things that are easier to tap than to say. Anything already written goes along as the request. */
+function suggest() { submit(own() || 'What would you do with this? Give me some ideas.', { kind: 'ideas' }); }
+function shorts() {
+  let count = 0, seconds = 60; const row = (label, values, get, set) => { const box = el('div', { className: 'picks', aria: { role: 'group', label } }); const fill = () => box.replaceChildren(...values.map(([v, name]) => el('button', { type: 'button', className: 'chip', textContent: name, aria: { pressed: get() === v }, onclick: () => { set(v); fill(); } }))); fill(); return [el('h3', { textContent: label }), box]; };
+  const d = sheet('Make short videos', ...row('How many', [[0, 'Clippy decides'], ...[2, 3, 4, 5, 6].map((n) => [n, String(n)])], () => count, (v) => { count = v; }), ...row('Longest', [[30, '30 seconds'], [60, '1 minute'], [90, '1:30']], () => seconds, (v) => { seconds = v; }),
+    el('p', { className: 'note', textContent: own() ? 'What you wrote in the box goes along with this.' : 'Clippy picks the best moments. Each video can be changed and saved by itself.' }),
+    el('button', { type: 'button', className: 'wide', textContent: 'Make them', onclick: () => { d.close(); const long = { 30: '30 seconds', 60: 'a minute', 90: 'a minute and a half' }[seconds]; submit(own() || `Cut this into ${count || 'a few'} short videos, each under ${long}.`, { kind: 'shorts', count, seconds }); } }));
+}
 function item(file, role) {
   const kind = file.type.startsWith('image/') || /\.(heic|heif|jpe?g|png|webp)$/i.test(file.name) ? 'photo' : file.type.startsWith('audio/') || role === 'voiceover' || /\.(mp3|m4a|wav|aac)$/i.test(file.name) ? 'audio' : 'video';
-  const a = { key: uid(), file, name: file.name, kind, role: kind === 'audio' && role === 'footage' ? 'music' : role, url: URL.createObjectURL(file), duration: 0, sent: 0 };
+  const a = { key: uid(), file, size: file.size, name: file.name, kind, role: kind === 'audio' && role === 'footage' ? 'music' : role, url: URL.createObjectURL(file), duration: 0, sent: 0 };
   if (kind !== 'photo') { const v = el(kind === 'video' ? 'video' : 'audio', { preload: 'metadata', muted: true, src: a.url }); v.onloadedmetadata = () => { a.duration = Number.isFinite(v.duration) ? v.duration : 0; drawTray(); }; }
   return a;
 }
 function attach(files, role) { if (!files.length) return; tray.push(...files.map((f) => item(f, role))); hint(''); drawTray(); $('tray').lastElementChild?.scrollIntoView({ inline: 'end', block: 'nearest' }); pump(); }
-picker.onchange = () => { const files = [...picker.files]; picker.value = ''; if (swapping) { const i = tray.findIndex((a) => a.key === swapping); swapping = null; if (i >= 0 && files[0]) { const old = tray[i]; tray[i] = item(files[0], old.role); drop(old); drawTray(); pump(); } return; } attach(files, picking); };
-picker.oncancel = () => { swapping = null; };
+picker.onchange = () => { const files = [...picker.files]; picker.value = ''; if (reclaiming) { reclaiming = false; return reclaimed(files); } if (swapping) { const i = tray.findIndex((a) => a.key === swapping); swapping = null; if (i >= 0 && files[0]) { const old = tray[i]; tray[i] = item(files[0], old.role); drop(old); drawTray(); pump(); } return; } attach(files, picking); };
+picker.oncancel = () => { swapping = null; reclaiming = false; };
 function drop(a) { a.removed = true; if (a.url) URL.revokeObjectURL(a.url); if (a.mediaId && project) api(`projects/${project.id}/${a.role === 'reference' ? 'references' : 'media'}/${a.mediaId}`, { method: 'DELETE' }).catch(() => {}); }
 function manage(a) {
   const i = tray.indexOf(a); const move = (by) => { tray.splice(i, 1); tray.splice(i + by, 0, a); d.close(); drawTray(); };
@@ -228,7 +274,8 @@ function drawTray() {
     s.append(el('button', { type: 'button', className: 'swap', aria: { label: `Move, replace or remove ${a.name}` }, onclick: () => manage(a) }), el('button', { type: 'button', className: 'x', aria: { label: `Remove ${a.name}` }, onclick: () => { tray = tray.filter((b) => b !== a); drop(a); drawTray(); } }, el('span', {}, icon('x')))); return s;
   }));
   const refs = tray.some((a) => a.role === 'reference'); const base = style === undefined ? project?.style : style; if (!refs) mode = 'once';
-  const chips = []; if (refs) chips.push(...[['once', 'Use once'], ['save', 'Save as style'], ...(base ? [['update', `Update ${base.name}`]] : [])].map(([k, label]) => el('button', { type: 'button', className: 'chip', textContent: label, aria: { pressed: mode === k }, onclick: () => { mode = k; drawTray(); } })));
+  const chips = []; const film = footage(tray); if (film.length) chips.push(el('button', { type: 'button', className: 'chip', onclick: suggest }, icon('idea'), 'Suggest edits')); if (film.reduce((n, a) => n + a.duration, 0) >= 60) chips.push(el('button', { type: 'button', className: 'chip', onclick: shorts }, icon('split'), 'Make short videos'));
+  if (refs) chips.push(...[['once', 'Use once'], ['save', 'Save as style'], ...(base ? [['update', `Update ${base.name}`]] : [])].map(([k, label]) => el('button', { type: 'button', className: 'chip', textContent: label, aria: { pressed: mode === k }, onclick: () => { mode = k; drawTray(); } })));
   if (base) chips.push(el('button', { type: 'button', className: 'chip tag', aria: { label: `Style ${base.name}. Remove` }, onclick: () => { style = null; drawTray(); } }, icon('style'), base.name, icon('x')));
   $('chips').hidden = !chips.length; $('chips').replaceChildren(...chips); refreshSend();
 }
@@ -242,33 +289,34 @@ $('mic').onclick = () => { $('text').blur(); voice.start({ purpose: 'prompt', ..
 // ── saving. The label says what this phone can really do. ───────────────────
 const canShare = (() => { try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.mp4', { type: 'video/mp4' })] }); } catch { return false; } })();
 const fileName = (v) => `${(v.name || 'Clippy').replace(/[^\p{L}\p{N} ]/gu, '').slice(0, 40).trim() || 'Clippy'} v${v.version}.mp4`;
-function saveButton(list) {
-  const all = list.length > 1; const box = el('div', { className: 'save it' });
+function saveButton(list, { small = false } = {}) {
+  const all = list.length > 1; const box = el('div', { className: `save ${small ? 'small' : 'it'}` }); const look = small ? 'pill' : 'wide';
   if (native) {
-    const files = list.map((v) => ({ url: v.video, name: fileName(v) })); const label = all ? `Save all ${list.length} to Photos` : 'Save to Photos'; const how = el('p', { className: 'how', aria: { role: 'status' } });
-    const b = el('button', { type: 'button', className: 'wide', textContent: label, onclick: async () => { b.disabled = true; b.textContent = 'Saving...'; how.textContent = ''; try { await tellPhone('save', { files }, (p) => { b.textContent = `Saving ${Math.round(p * 100)}%`; }); b.textContent = all ? 'All saved to Photos' : 'Saved to Photos'; tap('done'); } catch (e) { b.textContent = label; how.textContent = e.message; } b.disabled = false; } });
+    const files = list.map((v) => ({ url: v.video, name: fileName(v) })); const label = small ? 'Save' : all ? `Save all ${list.length} to Photos` : 'Save to Photos'; const how = el('p', { className: 'how', aria: { role: 'status' } });
+    const b = el('button', { type: 'button', className: look, textContent: label, aria: small ? { label: `Save ${list[0].name}, version ${list[0].version}` } : {}, onclick: async () => { b.disabled = true; b.textContent = 'Saving...'; how.textContent = ''; try { await tellPhone('save', { files }, (p) => { b.textContent = `${small ? '' : 'Saving '}${Math.round(p * 100)}%`; }); b.textContent = small ? 'Saved' : all ? 'All saved to Photos' : 'Saved to Photos'; tap('done'); } catch (e) { b.textContent = label; if (small) toast(e.message); else how.textContent = e.message; } b.disabled = false; } });
+    if (small) { box.append(b); return box; }
     box.append(b, el('button', { type: 'button', className: 'wide line-only', textContent: 'Share', onclick: () => tellPhone('share', { files }).catch((e) => { how.textContent = e.message; }) }), how); return box;
   }
-  if (!canShare) { box.append(...(all ? list : list.slice(0, 1)).map((v) => el('a', { className: `wide ${all ? 'line-only' : ''}`, href: `${v.video}?download=1`, download: fileName(v), textContent: all ? `Download ${v.name}` : 'Download video' }))); return box; }
-  const label = all ? 'Save all' : 'Save or share'; const how = el('p', { className: 'how', textContent: all ? `Choose Save ${list.length} Videos to keep them in Photos.` : 'Choose Save Video to keep it in Photos.' }); let files = null;
-  const b = el('button', { type: 'button', className: 'wide', textContent: label, onclick: async () => {
+  if (!canShare) { box.append(...(all ? list : list.slice(0, 1)).map((v) => el('a', { className: `${look} ${all ? 'line-only' : ''}`, href: `${v.video}?download=1`, download: fileName(v), textContent: small ? 'Save' : all ? `Download ${v.name}` : 'Download video', aria: small ? { label: `Save ${v.name}, version ${v.version}` } : {} }))); return box; }
+  const label = small ? 'Save' : all ? 'Save all' : 'Save or share'; const how = el('p', { className: 'how', textContent: all ? `Choose Save ${list.length} Videos to keep them in Photos.` : 'Choose Save Video to keep it in Photos.' }); let files = null;
+  const b = el('button', { type: 'button', className: look, textContent: label, aria: small ? { label: `Save ${list[0].name}, version ${list[0].version}` } : {}, onclick: async () => {
     try {
-      if (!files) { b.disabled = true; const got = []; for (const [i, v] of list.entries()) { b.textContent = all ? `Getting ${i + 1} of ${list.length}...` : 'Getting your video...'; const r = await fetch(v.video); if (!r.ok) throw new Error(); got.push(new File([await r.blob()], fileName(v), { type: 'video/mp4' })); } files = got; }
+      if (!files) { b.disabled = true; const got = []; for (const [i, v] of list.entries()) { b.textContent = all ? `Getting ${i + 1} of ${list.length}...` : small ? 'Getting...' : 'Getting your video...'; const r = await fetch(v.video); if (!r.ok) throw new Error(); got.push(new File([await r.blob()], fileName(v), { type: 'video/mp4' })); } files = got; }
       b.disabled = false; b.textContent = label; await navigator.share({ files });
     } catch (e) {
       b.disabled = false;
       // iOS only opens the share sheet straight from a tap; a long download uses that tap up.
-      b.textContent = e.name === 'NotAllowedError' && files ? 'Ready. Tap to save' : label;
-      if (!files) how.textContent = 'Your Mac could not be reached. Try again.';
+      b.textContent = e.name === 'NotAllowedError' && files ? (small ? 'Tap to save' : 'Ready. Tap to save') : label;
+      if (!files) { const why = 'Your Mac could not be reached. Try again.'; if (small) toast(why); else how.textContent = why; }
     }
   } });
-  box.append(b, how); return box;
+  box.append(b, !small && how || ''); return box;
 }
 
 // ── header, pairing, start ──────────────────────────────────────────────────
 const pickAssistant = () => assistants(provider, (p) => { provider = p.id; localStorage.setItem('clippy-provider', p.id); }).catch((e) => hint(e.message));
 $('assistant').onclick = pickAssistant;
-$('recent').onclick = () => projects({ current: project?.id, open: (id) => open(id).catch((e) => hint(e.message)), fresh }).catch((e) => hint(e.message));
+$('library').onclick = () => library({ current: project?.id, open: (id) => open(id).catch((e) => hint(e.message)), fresh, saveButton, player });
 $('home').onclick = () => { if ((!sending || sending.error) && !voice.recording()) fresh(); };
 
 function askToPair() { if (!$('pair').open) $('pair').showModal(); } onUnpaired(askToPair);
@@ -283,11 +331,17 @@ if (document.documentElement.classList.contains('opening')) {
   // Safari reports a zero-size screen for its first frames after launch.
   const ready = () => (innerWidth ? requestAnimationFrame(go) : requestAnimationFrame(ready)); requestAnimationFrame(ready); setTimeout(go, 400);
 }
+const look = document.documentElement.classList;
+function arrived() { if (!look.contains('arriving')) return; look.replace('arriving', 'arrived'); look.remove('trying'); setTimeout(() => look.remove('arrived'), 220); }
+function away() { look.remove('arriving', 'trying'); $('away').hidden = false; }
+$('retry').onclick = () => { $('away').hidden = true; look.add('arriving', 'trying'); start(); };
 async function start() {
-  const key = /^#pair=([\w-]+)/.exec(location.hash)?.[1];
-  if (key) { history.replaceState(null, '', '/'); try { await post('pair', { key }); } catch { /* the code screen will say why */ } }
+  const key = /[#&]pair=([\w-]+)/.exec(location.hash)?.[1]; if (location.hash) history.replaceState(null, '', '/');
+  if (key) { try { await post('pair', { key }); $('pair').close(); } catch { /* the code screen will say why */ } }
   const id = localStorage.getItem('clippy-project');
-  try { if (id) await open(id); else { await api('state'); enter(); } } catch (e) { if (e.status === 404) fresh(); else if (!e.pair) hint(e.message); }
-  voice.recover(heard);
+  const how = { signal: AbortSignal.timeout?.(10_000) }; // a sleeping Mac never answers at all
+  try { if (id) await open(id, how); else { await api('hello', how); enter(); } } catch (e) { if (e.offline) return away(); if (e.status === 404) fresh(); else if (!e.pair) hint(e.message); }
+  arrived(); voice.recover(heard);
 }
+window.addEventListener('hashchange', () => { if (/[#&]pair=/.test(location.hash)) start(); }); // a code scanned while this page was already open
 draw(); start();

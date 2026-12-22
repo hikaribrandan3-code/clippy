@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { ClippyError, ffmpeg, findBin, readJson, writeJson } from './util.js';
+import { ClippyError, ffmpeg, findBin, readJson, stalled, stallGuard, writeJson } from './util.js';
 import * as store from './store.js';
 import { workVideo } from './media.js';
 import { SCREENS, back, glass, pad, paint, ss, badge } from './screens.js';
@@ -18,7 +18,7 @@ export async function followRoom(pid, m, from, to, onProgress = () => {}) {
   const last = Math.floor(m.duration * m.fps) - 1; from = Math.max(0, from); to = Math.min(last, to); const file = store.dir(pid, 'work', `${m.id}.room.json`); const old = readJson(file, null); if (old?.version === 2 && old.from <= from && old.to >= to) return old;
   if (old?.version === 2) { from = Math.min(from, old.from); to = Math.max(to, old.to); } if (to - from > 180 * m.fps) throw new ClippyError('room_long', 'That is too long a stretch to hang screens in. Keep it under three minutes.');
   const w = WIDE, h = Math.round(WIDE * m.height / m.width / 2) * 2, N = w * h, S = m.width / w; const frames = [];
-  await new Promise((ok, no) => { const p = spawn(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-ss', String(Math.max(0, (from - 0.25) / m.fps)), '-i', workVideo(pid, m), '-an', '-frames:v', String(to - from + 1), '-vf', `scale=${w}:${h}:flags=area:in_color_matrix=bt709`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: ['ignore', 'pipe', 'ignore'] }); let part = []; let have = 0; p.stdout.on('data', (c) => { while (c.length) { const n = Math.min(c.length, N * 3 - have); part.push(c.subarray(0, n)); have += n; c = c.subarray(n); if (have === N * 3) { frames.push(Buffer.concat(part)); part = []; have = 0; } } }); p.on('error', no); p.on('close', ok); });
+  await new Promise((ok, no) => { const p = spawn(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-ss', String(Math.max(0, (from - 0.25) / m.fps)), '-i', workVideo(pid, m), '-an', '-frames:v', String(to - from + 1), '-vf', `scale=${w}:${h}:flags=area:in_color_matrix=bt709`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { stdio: ['ignore', 'pipe', 'ignore'] }); let part = []; let have = 0; let stuck = false; const guard = stallGuard(() => { stuck = true; p.kill('SIGKILL'); }); p.stdout.on('data', (c) => { guard.beat(); while (c.length) { const n = Math.min(c.length, N * 3 - have); part.push(c.subarray(0, n)); have += n; c = c.subarray(n); if (have === N * 3) { frames.push(Buffer.concat(part)); part = []; have = 0; } } }); p.on('error', (e) => { guard.stop(); no(e); }); p.on('close', () => { guard.stop(); stuck ? no(stalled()) : ok(); }); });
   if (!frames.length) throw new ClippyError('bad_source', 'Part of a video could not be read.'); onProgress(0.1);
   // Hands: warm areas that come in from an edge. In a room full of warm colours that says nothing, so it is not used there.
   const hands = frames.map((f) => { const on = new Uint8Array(N); for (let i = 0; i < N; i++) on[i] = red(f, i) > 0.16 ? 1 : 0; const seen = new Uint8Array(N); const out = []; for (let s = 0; s < N; s++) if (on[s] && !seen[s]) { const q = [s]; seen[s] = 1; let top = s, right = s, edge = false; for (let k = 0; k < q.length; k++) { const i = q[k], x = i % w; if (i < top) top = i; if (x > right % w) right = i; if (x < 2 || x > w - 3 || i >= N - 2 * w) edge = true; for (const j of [i - 1, i + 1, i - w, i + w]) if (j >= 0 && j < N && Math.abs((j % w) - x) < 2 && on[j] && !seen[j]) { seen[j] = 1; q.push(j); } } if (q.length > 90 && edge) out.push({ n: q.length, tip: [Math.round(S * (top % w)), Math.round(S * ((top / w) | 0))], right: [Math.round(S * (right % w)), Math.round(S * ((right / w) | 0))] }); } return out.sort((a, b) => b.n - a.n).slice(0, 2); });
@@ -59,18 +59,25 @@ export function toHands(list, up, fps) {
   }
 }
 
+/** What the floating editor plays: the newest earlier video of this same project, or the footage itself. Never another project's. */
+export function filmFor(pid, version, m) {
+  const v = store.versions(pid).filter((x) => x !== version && fs.existsSync(store.dir(pid, 'exports', `v${x}.mp4`)) && !store.plan(pid, x).timeline.segments.some((s) => s.media === m.id)).at(-1);
+  return v ? { file: store.dir(pid, 'exports', `v${v}.mp4`), secs: store.plan(pid, v).timeline.duration } : { file: workVideo(pid, m), secs: m.duration };
+}
+
 /** Everything one output needs to hang its screens. `sourceAt(n)` gives the source frame of an output frame. */
 export async function prepareRoom(pid, version, t, media, sourceAt, segAt, onProgress = () => {}) {
   let screens = screenList(t.commands || [], t.fps); if (!screens.length) return null; const { fps, width: W, height: H, frames } = t; const notes = []; const rooms = new Map();
   for (const id of new Set(screens.map((s) => s.media))) { const mine = t.segments.filter((s) => s.media === id && screens.some((c) => c.media === id && s.at + s.len > c.from - fps && s.at < Math.min(c.end + fps, frames))); if (mine.length) rooms.set(id, await followRoom(pid, media.find((m) => m.id === id), Math.floor(Math.min(...mine.map((s) => s.from))), Math.ceil(Math.max(...mine.map((s) => s.to))), onProgress)); }
   for (const [, r] of rooms) if (!r.plain) notes.push({ done: 'Hands in front of the screens', why: 'The room has colours too close to skin, so the hands go behind the screens. A plain wall or ceiling works best.' });
   const sounds = []; const say = (name, at, volume) => { if (at >= 0 && at < frames) sounds.push({ name, at: Math.round(at), volume }); };
-  const handsAt = (id, n) => { const r = rooms.get(id); const s = segAt(n); return r && s.media === id ? r.hands[Math.floor(sourceAt(n)) - r.from] || [] : []; };
-  const up = []; let was = -99; for (let n = 0; n < frames; n++) { const here = handsAt(segAt(n).media, n)[0]; if (here && here.n > 250) { if (n - was > 0.4 * fps) up.push(n + 5); was = n; } } toHands(t.commands, up, fps); screens = screenList(t.commands, fps);
+  /** No hands before the first frame or after the last: screens may open and close right at the edges of the cut. */
+  const handsAt = (id, n) => { if (n < 0 || n >= frames) return []; const r = rooms.get(id); const s = segAt(n); return r && s.media === id ? r.hands[Math.floor(sourceAt(n)) - r.from] || [] : []; };
+  const up = []; let was = -99; for (let n = 0; n < frames; n++) { const here = handsAt(segAt(n).media, n)[0]; if (here && here.n > 250) { if (n - was > 0.4 * fps) up.push(Math.min(frames - 1, n + 5)); was = n; } } toHands(t.commands, up, fps); screens = screenList(t.commands, fps);
   for (const s of screens) {
     s.end = Math.min(s.end, frames + 999); say(s.how === 'slide' ? 'screen_away' : 'screen_open', s.from - (s.how === 'slide' ? 3 : 0), 0.85); if (s.leave === 'swipe') say('screen_away', s.end - 2, 1); if (s.leave === 'fold' && !screens.some((x) => x.from === s.end)) say('bar_close', s.end, 0.6);
     // Which way the hand moved around the change, and where the finger was.
-    const tips = []; for (let n = s.end - 10; n <= s.end + 10; n++) { const a = n < frames && handsAt(s.media, n)[0]; if (a) tips.push(a.right[0]); } s.dir = tips.length > 3 && tips.at(-1) - tips[0] < -150 ? -1 : 1;
+    const tips = []; for (let n = s.end - 10; n <= s.end + 10; n++) { const a = handsAt(s.media, n)[0]; if (a) tips.push(a.right[0]); } s.dir = tips.length > 3 && tips.at(-1) - tips[0] < -150 ? -1 : 1;
     for (let n = s.from - 5; n <= s.from + 2 && !s.finger; n++) { const a = handsAt(s.media, n)[0]; if (a) s.finger = { n, tip: a.tip }; }
     if (s.show === 'inbox' && s.sort) say('screen_away', s.sort, 0.4);
     if (s.show === 'browser') { const q = (s.text || '').slice(0, 24) || 'play a game'; s.text = q; const G = s.game ?? s.from + 3.4 * fps; const room = G - s.from; s.type = [s.from + room * 0.18, s.from + room * 0.46]; s.load = [s.type[1] + 0.06 * room, s.type[1] + 0.3 * room]; for (let k = 0; k < q.length; k++) say('key', s.type[0] + (s.type[1] - s.type[0]) * k / q.length, 0.7); if (s.game) say('tap', s.game - 0.25 * fps, 0.9); }
@@ -79,11 +86,8 @@ export async function prepareRoom(pid, version, t, media, sourceAt, segAt, onPro
       const held = []; for (let n = s.from; n < end; n++) held.push(handsAt(s.media, n).length > 0 && handsAt(s.media, n).some((x) => x.n < 1400) ? 1 : 0); const first = held.findIndex((v, i) => v && held.slice(i, i + 2.5 * fps).filter(Boolean).length > 0.5 * fps); if (first >= 0) { s.pad = [s.from + first - 0.8 * fps, Math.min(end, s.from + held.lastIndexOf(1)) - 0.8 * fps]; say('tap', s.pad[0] + 4, 0.6); } }
     if (s.show === 'editor') { const end = Math.min(s.end, frames); for (let i = 0; i < 4; i++) say('tap', s.from + (0.7 + 0.85 * (i + 1)) * fps, 0.55); let v = 0, slow = 0; const pos = []; let prev = null; // the film moves with the hand, and glides on a little after it
       for (let n = s.from; n < end; n++) { const a = n > s.from + 1.5 * fps && !(s.ending && n > s.ending - 1.2 * fps) ? handsAt(s.media, n)[0] : null; const y = a && a.tip[0] > 24 && a.n > 1500 ? a.tip[1] : null; const d = y !== null && prev !== null && Math.abs(prev - y) < 420 ? (prev - y) / 1436 : null; prev = y; slow = d === null ? slow * 0.9 : slow * 0.45 + (d > 0 ? d : d * 0.3) * 0.55; v = cl(v + slow * 0.42, 0, 0.93); pos.push(v); } if (Math.max(...pos) < 0.05) pos.forEach((_, i) => { pos[i] = cl((i / fps - 1) * 0.09, 0, 0.9); }); s.pos = pos; if (s.ending) say('boom', s.ending, 0.7);
-      // Their newest finished video: from this project when there is one, otherwise from another.
-      const made = (id) => { try { return store.versions(id).filter((v) => !(id === pid && v === version) && fs.existsSync(store.dir(id, 'exports', `v${v}.mp4`)) && !store.plan(id, v).timeline.segments.some((x) => x.media === s.media)).map((v) => ({ id, v, at: fs.statSync(store.dir(id, 'exports', `v${v}.mp4`)).mtimeMs })); } catch { return []; } };
-      const newest = (l) => l.sort((x, y) => y.at - x.at)[0]; const film = newest(made(pid)) ?? newest(store.list().filter((p) => p.id !== pid).flatMap((p) => made(p.id)));
-      const file = film ? store.dir(film.id, 'exports', `v${film.v}.mp4`) : workVideo(pid, media.find((m) => m.id === s.media)); const dir = store.dir(pid, 'work', `film-${process.pid}`); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-      try { const secs = film ? store.plan(film.id, film.v).timeline.duration : media.find((m) => m.id === s.media).duration; const many = 110; await ffmpeg(['-i', file, '-an', '-vf', `fps=${(many / secs).toFixed(5)},scale=270:480:force_original_aspect_ratio=increase,crop=270:480`, '-q:v', '4', path.join(dir, '%d.jpg')]); s.film = await Promise.all(fs.readdirSync(dir).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => loadImage(path.join(dir, f)))); } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
+      const { file, secs } = filmFor(pid, version, media.find((m) => m.id === s.media)); const dir = store.dir(pid, 'work', `film-${process.pid}`); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+      try { const many = 110; await ffmpeg(['-i', file, '-an', '-vf', `fps=${(many / secs).toFixed(5)},scale=270:480:force_original_aspect_ratio=increase,crop=270:480`, '-q:v', '4', path.join(dir, '%d.jpg')]); s.film = await Promise.all(fs.readdirSync(dir).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => loadImage(path.join(dir, f)))); } finally { fs.rmSync(dir, { recursive: true, force: true }); } }
   }
   const small = createCanvas(Math.round(W / 9), Math.round(H / 9)), sx = small.getContext('2d'); const plates = new Map(); const layer = createCanvas(Math.round(W / 6), Math.round(H / 6)), lx = layer.getContext('2d'); const soft = createCanvas(layer.width, layer.height).getContext('2d'); const u = W / 1080;
   /** Draw a whole picture taller than it was filmed, by carrying a plain ceiling or wall further up. */

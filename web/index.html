@@ -27,9 +27,9 @@
 
 <div class="app" id="app">
   <header>
+    <button class="icon" id="library" aria-label="Library: your videos and edits" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3ZM6 4h12M10.500 11.500v5l4.500-2.500Z"/></svg></button>
     <button class="brand" id="home" aria-label="Clippy, new edit"><svg class="mark" id="mark" aria-hidden="true"><use href="#scissors"/></svg><span>Clippy</span></button>
     <button class="pill" id="assistant" aria-haspopup="dialog"><span id="assistant-name">Editing assistant</span><svg viewBox="0 0 12 8" aria-hidden="true"><path d="m1.5 1.5 4.500 4.500 4.500-4.500"/></svg></button>
-    <button class="icon" id="recent" aria-label="Your edits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900M4 4v4h4M12 8v4.500l3 1.800"/></svg></button>
   </header>
 
   <main id="scroll" tabindex="-1">
@@ -71,6 +71,8 @@
   </form>
 </dialog>
 
-<div class="intro" id="intro" aria-hidden="true"><div class="snip"><svg class="mark blade a" viewBox="230 280 800 720"><path d="M524 580 952 820"/><circle cx="408" cy="463" r="132"/></svg><svg class="mark blade b" viewBox="230 280 800 720"><path d="M524 692 952 462"/><circle cx="408" cy="817" r="132"/><circle class="pin" cx="627" cy="636" r="35"/></svg></div></div>
+<div class="intro" id="intro" aria-hidden="true"><div class="snip"><svg class="mark blade a" viewBox="230 280 800 720"><path d="M524 580 952 820"/><circle cx="408" cy="463" r="132"/></svg><svg class="mark blade b" viewBox="230 280 800 720"><path d="M524 692 952 462"/><circle cx="408" cy="817" r="132"/><circle class="pin" cx="627" cy="636" r="35"/></svg></div><div class="wire"><i></i></div></div>
+
+<section class="away" id="away" role="alert" hidden><svg class="mark" aria-hidden="true"><use href="#scissors"/></svg><h2>Can’t reach your Mac</h2><p>Check that it’s awake and Clippy is running.</p><button type="button" class="wide" id="retry">Retry</button></section>
 </body>
 </html>

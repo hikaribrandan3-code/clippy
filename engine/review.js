@@ -1,12 +1,12 @@
 // Looking at a finished video before handing it over: first what can be measured, then what an assistant sees.
 import fs from 'node:fs';
-import { findBin, run } from './util.js';
+import { watched } from './util.js';
 import * as store from './store.js';
 import { sheet } from './analyze.js';
 
 export async function measure(pid, version) {
   const file = store.dir(pid, 'exports', `v${version}.mp4`); const { timeline: t, edit } = store.plan(pid, version); const found = [];
-  const { stderr } = await run(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-hide_banner', '-nostdin', '-i', file, '-vf', 'scale=270:-2,blackdetect=d=0.12:pix_th=0.06', '-af', 'silencedetect=n=-55dB:d=2,ebur128=peak=true', '-f', 'null', '-']);
+  const { stderr } = await watched(['-hide_banner', '-nostdin', '-i', file, '-vf', 'scale=270:-2,blackdetect=d=0.12:pix_th=0.06', '-af', 'silencedetect=n=-55dB:d=2,ebur128=peak=true', '-f', 'null', '-']);
   const black = [...stderr.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
   for (const [a, b] of black) if (!t.segments.some((s) => s.transition === 'fade_black' && Math.abs(s.at / t.fps - a) < 0.6)) found.push(`The picture is black from ${a.toFixed(1)} to ${b.toFixed(1)} s.`);
   for (const m of stderr.matchAll(/silence_start: ([\d.]+)/g)) found.push(`There is no sound for two seconds or more from ${Number(m[1]).toFixed(1)} s.`);

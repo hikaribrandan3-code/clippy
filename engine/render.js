@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createCanvas, ImageData, loadImage } from '@napi-rs/canvas';
-import { ClippyError, ffmpeg, findBin } from './util.js';
+import { ClippyError, diskFull, ffmpeg, findBin, outOfSpace, stalled, stallGuard } from './util.js';
 import * as store from './store.js';
 import { probe, thumbnail, workAudio, workVideo } from './media.js';
 import { analysisOf } from './analyze.js';
@@ -17,18 +17,19 @@ import { levelsOf } from './transcribe.js';
 import { commentsOffFaces, keepOffFaces, painter, useFont } from './draw.js';
 
 /** Frames of one working copy, read forwards. Jumps back or far ahead restart the reader. */
-class Footage {
+export class Footage {
   constructor(file, m, grade) { Object.assign(this, { file, w: m.width, h: m.height, fps: m.fps, grade, last: Math.max(0, Math.floor(m.duration * m.fps) - 1), ring: [], next: -1 }); this.bytes = this.w * this.h * 4; }
   start(n) {
     this.stop(); this.next = n; this.left = null;
     const filter = `scale=in_color_matrix=bt709:in_range=tv:out_range=pc${this.grade ? `,${this.grade}` : ''},format=rgba`;
     this.child = spawn(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-nostdin', '-ss', String(Math.max(0, (n - 0.25) / this.fps)), '-i', this.file, '-an', '-vf', filter, '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    this.chunks = this.child.stdout[Symbol.asyncIterator]();
+    this.chunks = this.child.stdout[Symbol.asyncIterator](); const child = this.child; child.on('error', () => {});
+    this.guard = stallGuard(() => { this.stuck = true; child.kill('SIGKILL'); }); this.guard.waiting = false; // it is only late when somebody is waiting for a picture
   }
   async read() {
     const out = Buffer.allocUnsafe(this.bytes); let have = 0;
     while (have < this.bytes) {
-      let c = this.left; this.left = null; if (!c) { const r = await this.chunks.next(); if (r.done) return null; c = r.value; }
+      let c = this.left; this.left = null; if (!c) { this.guard.waiting = true; const r = await this.chunks.next(); this.guard.waiting = false; this.guard.beat(); if (this.stuck) throw stalled(); if (r.done) return null; c = r.value; }
       const n = Math.min(c.length, this.bytes - have); c.copy(out, have, 0, n); have += n; if (n < c.length) this.left = c.subarray(n);
     }
     return out;
@@ -41,7 +42,7 @@ class Footage {
     const slot = this.ring.length < 3 ? { canvas: createCanvas(this.w, this.h) } : this.ring.shift(); slot.n = n;
     slot.canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, this.bytes), this.w, this.h), 0, 0); this.ring.push(slot); return slot.canvas;
   }
-  stop() { this.child?.kill('SIGKILL'); this.child = null; }
+  stop() { this.guard?.stop(); this.child?.kill('SIGKILL'); this.child = null; }
 }
 
 const LOOKS = { vivid: 'eq=contrast=1.08:saturation=1.32', warm: 'colorbalance=rm=.06:bm=-.07:rh=.04:bh=-.05,eq=saturation=1.08', cool: 'colorbalance=rm=-.05:bm=.07:bh=.05', cinematic: 'colorbalance=rs=-.05:bs=.07:rh=.06:bh=-.06,eq=contrast=1.12:saturation=.92', vintage: "curves=preset=vintage,eq=saturation=.85", black_and_white: 'hue=s=0,eq=contrast=1.1' };
@@ -112,7 +113,7 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
   const tmp = store.dir(pid, 'work', `render-v${plan.version}-${process.pid}`); fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
   const out = store.dir(pid, 'exports', `v${plan.version}.mp4`); const partial = path.join(tmp, 'out.mp4'); const readers = new Map(); const grade = grading(edit.colour);
   const footage = (id, use) => { const key = `${use}:${id}`; if (!readers.has(key)) readers.set(key, new Footage(workVideo(pid, byId.get(id)), byId.get(id), grade)); return readers.get(key); };
-  let encoder;
+  let encoder, guard, stuck = false;
   try {
     const { cars, notes } = await prepareCars(pid, t, media, { mark: markCar, onProgress: onCar }); t.sounds.push(...commandSounds(t.commands, fps, frames));
     const seen = new Map(); const known = (id) => { if (!seen.has(id)) { const a = analysisOf(pid, id); seen.set(id, { calm: glide(a?.subject, 0.9), close: glide(a?.subject, 0.3), steady: t.segments.some((s) => s.media === id && s.steady) ? steadying(a?.motion, fps) : null, faces: a?.faces || [] }); } return seen.get(id); };
@@ -137,7 +138,7 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
     let err = ''; encoder = spawn(findBin('ffmpeg', 'CLIPPY_FFMPEG'), ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', sound,
       '-map', '0:v', '-map', '1:a', '-vf', 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p', '-af', `loudnorm=I=-14:TP=-2:LRA=11,aresample=${RATE},alimiter=limit=0.74:attack=2:release=60:level=disabled:latency=1`, '-frames:v', String(frames), '-t', String(frames / fps),
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '14M', '-bufsize', '28M', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', partial], { stdio: ['pipe', 'ignore', 'pipe'] });
-    encoder.stderr.on('data', (d) => { err = (err + d).slice(-2000); }); encoder.stdin.on('error', () => {}); const ended = new Promise((ok) => encoder.on('close', ok));
+    encoder.stderr.on('data', (d) => { err = (err + d).slice(-2000); }); encoder.stdin.on('error', () => {}); const ended = new Promise((ok) => encoder.on('close', ok)); guard = stallGuard(() => { stuck = true; encoder.kill('SIGKILL'); }); guard.waiting = false;
 
     const view = createCanvas(W, H); const ctx = view.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     const clean = createCanvas(W, H); const cc = clean.getContext('2d'); const before = createCanvas(W, H); const small = createCanvas(Math.ceil(W / 28), Math.ceil(H / 28)); const TURN = Math.round(fps * 0.3);
@@ -177,10 +178,10 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
         if (finger) scene.tip = finger; orders(ctx, n, scene);
       }
       if (encoder.exitCode !== null) break;
-      if (!encoder.stdin.write(Buffer.from(view.data()))) await Promise.race([new Promise((ok) => encoder.stdin.once('drain', ok)), ended]);
+      if (!encoder.stdin.write(Buffer.from(view.data()))) { guard.waiting = true; await Promise.race([new Promise((ok) => encoder.stdin.once('drain', ok)), ended]); guard.waiting = false; guard.beat(); }
       if (n % 5 === 0) onProgress?.(n / frames);
     }
-    encoder.stdin.end(); const code = await ended; if (code !== 0) throw new ClippyError('tool_failed', 'The video could not be written.', err);
+    encoder.stdin.end(); guard.waiting = true; const code = await ended; if (stuck) throw stalled(); if (code !== 0 && outOfSpace(err)) throw diskFull(); if (code !== 0) throw new ClippyError('tool_failed', 'The video could not be written.', err);
     // Look at the result before calling it done.
     const made = await probe(partial);
     if (Math.abs(made.duration - duration) > 0.15 || made.width !== Math.round(W * Math.min(1, 1080 / Math.min(W, H)) / 2) * 2 || !made.hasAudio) throw new ClippyError('bad_render', 'The finished video did not match its plan, so it was not kept.', JSON.stringify({ made, duration }));
@@ -188,5 +189,5 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
     await ffmpeg(['-ss', String(Math.min(1, duration / 4)), '-t', '4', '-i', partial, '-an', '-vf', 'scale=200:-2,fps=15,format=yuv420p', '-c:v', 'libx264', '-crf', '30', '-preset', 'veryfast', '-movflags', '+faststart', store.dir(pid, 'exports', `v${plan.version}.loop.mp4`)]);
     fs.renameSync(partial, out);
     return { file: out, duration: made.duration, size: fs.statSync(out).size, width: W, height: H, ...(notes.length ? { notes } : {}) };
-  } finally { encoder?.exitCode === null && encoder.kill('SIGKILL'); for (const r of readers.values()) r.stop(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { guard?.stop(); encoder?.exitCode === null && encoder.kill('SIGKILL'); for (const r of readers.values()) r.stop(); fs.rmSync(tmp, { recursive: true, force: true }); }
 }

@@ -43,7 +43,10 @@ Safari works without the app. It warns once because your Mac made its own certif
 - **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live`, `Hey ChatGPT Cars` and `Hey ChatGPT Displays` are included. When you correct an edit, Clippy may offer to remember it.
 - **Talk to ChatGPT on camera.** Film a car and say "Hey ChatGPT, make it red". A voice bar appears, and the paint changes when you say it. It can also put a banner on the windshield or make the car a taxi. The front of the car has to stay in view.
 - **Screens in the room.** Ask ChatGPT on camera for the weather, your emails, a browser or a game, and it appears as a floating screen that keeps its place while your hands move in front of it. What the screens show is made up. A plain wall or ceiling works best.
-- **Several videos from one message.** Each becomes its own edit that you can keep changing, and all can be saved at once.
+- **Several videos from one message.** Each becomes its own edit that you can keep changing, and all can be saved at once or one by one.
+- **Long clip into short ones.** Tap "Make short videos", pick how many and how long, or let Clippy decide.
+- **Ideas.** Tap "Suggest edits" and Clippy says what it would do with your footage. Tap an idea to put it in the message box. Nothing is edited until you send it.
+- **Library.** The button at the top left holds every finished video, with its earlier versions, ready to save. Edits are in the second tab.
 - **Two cameras.** Clips filmed at the same moment are lined up by their sound, for switches, split screens and replays.
 - **Effects.** Punch-ins, slow push, following a subject, paparazzi freeze, slow motion, speed, shake, flash, black and white, steadying, blurred background, picture in picture, whip, zoom and dissolve, chat comments, hearts, titles, sound effects and music that dips under speech.
 - **Checking.** Clippy looks at the finished video once and can correct it once before showing you.
@@ -71,7 +74,7 @@ Codex sign-in is for your own personal copy. OpenAI does not allow it for a comm
 
 - Different speakers are told apart by what is seen and said, not by their voices.
 - The background can be blurred around a whole picture, not cut out around a person.
-- The app has to stay open, or be reopened, to finish sending large clips.
+- The app has to stay open, or be reopened, to finish sending large clips. If Safari reloads part way, your request is kept and Clippy asks you to choose the unfinished file again.
 - Several long clips at once take minutes to prepare the first time. After that they are remembered.
 
 ## Files
@@ -88,7 +91,9 @@ Vercel only hosts the page. Editing still happens on your Mac, so keep it on and
 npm run online -- --site https://your-site.vercel.app
 ```
 
-Scan the code once. That phone's "Try Clippy" buttons then open your Mac; everyone else sees the sample. The free tunnel address changes each time you restart, so scan again after a restart. A permanent, private alternative is Tailscale on both the Mac and the phone: run `tailscale serve --bg 4747`, then `npm run online -- --address https://your-mac.your-tailnet.ts.net`. Cloudflare's free tunnel is not always reliable.
+Scan the code once. That phone's "Try Clippy" buttons then become "Open Clippy" and go to your Mac; everyone else sees the sample. The free tunnel address changes each time you restart, so scan again after a restart. A permanent, private alternative is Tailscale on both the Mac and the phone: run `tailscale serve --bg 4747`, then `npm run online -- --address https://your-mac.your-tailnet.ts.net`. Cloudflare's free tunnel is not always reliable.
+
+With a permanent address you can put it in `MAC` at the top of `site/open.js`. The homepage then shows "Open Clippy" to everyone, without scanning. The address becomes public, so use one that only your own devices can reach, and never put the pairing code there. If the Mac does not answer, the page says so and offers Retry.
 
 Anyone with the pairing code can use your Mac's Clippy, so keep it private.
 

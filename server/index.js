@@ -10,7 +10,8 @@ import * as ops from '../engine/ops.js';
 import { hear } from '../engine/voice.js';
 import { address, certificate, hostName } from './tls.js';
 import { providers } from '../assistant/index.js';
-import { APP_ROOT, ClippyError, HOME, newId, readJson, round3, writeJson } from '../engine/util.js';
+import { APP_ROOT, ClippyError, HOME, diskFull, newId, outOfSpace, readJson, writeJson } from '../engine/util.js';
+import * as disk from '../engine/disk.js';
 
 const { store, styles, references } = ops;
 const WEB = path.join(APP_ROOT, 'web');
@@ -29,7 +30,10 @@ export function pairingKey() {
   return key;
 }
 const same = (a, b) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
-let misses = [];
+/** Wrong codes, counted for each phone, so one that keeps guessing cannot lock out another. All of them together have a limit too. */
+const misses = new Map(); const EACH = 8, ALL = 200, MINUTE = 60_000;
+/** Which phone is asking. A tunnel on this Mac adds the visitor's address last; anything before that was sent by the visitor and proves nothing. */
+export function visitor(req) { const from = req.socket.remoteAddress || ''; const mine = /^(::ffff:)?127\.|^::1$/.test(from); return (mine && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim()) || from; }
 
 // ── work queue: one edit at a time, so the Mac stays usable ─────────────────
 const queue = []; let busy = false;
@@ -63,6 +67,13 @@ function recent() {
     return { id: p.id, title: p.title, favorite: !!p.favorite, parent: p.parent || null, updatedAt: p.updatedAt, state: j?.state ?? 'done', versions: store.versions(p.id).filter((x) => fs.existsSync(store.dir(p.id, 'exports', `v${x}.mp4`))).length, duration: e ? e.duration : null, loop: e?.loop || null,
       words: chat.filter((m) => m.role === 'user').map((m) => m.text).join(' ').slice(0, 3000), thumb: e ? e.poster : first ? mediaInfo(p.id, first).thumb : null };
   });
+}
+/** Every finished video, newest first. Each edit is one entry, with its earlier versions behind it. */
+function library() {
+  return store.list().map((p) => {
+    const videos = store.versions(p.id).reverse().map((v) => { try { const e = exportInfo(p.id, v); return e && { ...e, madeAt: fs.statSync(store.dir(p.id, 'exports', `v${v}.mp4`)).mtimeMs }; } catch { return null; } }).filter(Boolean);
+    return videos.length ? { project: p.id, title: p.title, from: p.parent && store.exists(p.parent) ? store.get(p.parent).title : null, madeAt: Math.max(...videos.map((v) => v.madeAt)), videos } : null;
+  }).filter(Boolean).sort((a, b) => b.madeAt - a.madeAt);
 }
 const styleInfo = (s) => ({ ...s, assets: s.assets.map(({ id, name, kind }) => ({ id, name, kind })) });
 
@@ -120,10 +131,10 @@ async function route(req, res) {
   }
   const token = createHmac('sha256', pairingKey()).update('clippy-phone-v1').digest('hex');
   if (p === '/api/pair' && req.method === 'POST') {
-    misses = misses.filter((t) => Date.now() - t < 60_000);
-    if (misses.length >= 8) return json(res, 429, { error: 'wait', message: 'Too many tries. Wait a minute.' });
+    for (const [k, l] of misses) { const recent = l.filter((t) => Date.now() - t < MINUTE); if (recent.length) misses.set(k, recent); else misses.delete(k); }
+    const who = visitor(req); const mine = misses.get(who) || []; if (mine.length >= EACH || [...misses.values()].flat().length >= ALL) return json(res, 429, { error: 'wait', message: 'Too many tries. Wait a minute.' });
     const { key = '' } = await body(req);
-    if (!same(String(key).toUpperCase().replace(/[^A-Z0-9]/g, ''), pairingKey())) { misses.push(Date.now()); return json(res, 401, { error: 'wrong_code', message: 'That code does not match.' }); }
+    if (!same(String(key).toUpperCase().replace(/[^A-Z0-9]/g, ''), pairingKey())) { misses.set(who, [...(misses.get(who) || []), Date.now()]); return json(res, 401, { error: 'wrong_code', message: 'That code does not match.' }); }
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     res.setHeader('set-cookie', `clippy=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`);
     return json(res, 200, { ok: true });
@@ -137,6 +148,7 @@ async function route(req, res) {
     // A version can be rendered again after an engine fix, so exports are checked for freshness.
     return sendFile(req, res, store.dir(m[1], m[2], m[3]), { download: name, cache: 'private, no-cache' });
   }
+  if (p === '/api/hello' && !write) return json(res, 200, { ok: true }); // paired and awake, with nothing to wait for
   if (p === '/api/state' && !write) return json(res, 200, { providers: await providers() });
   if (p === '/api/voice' && req.method === 'POST') {
     const dir = path.join(HOME, 'voice'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, `${newId('v')}.audio`); const fd = fs.openSync(f, 'w', 0o600); let n = 0;
@@ -155,6 +167,7 @@ async function route(req, res) {
     if (act === 'assets') { const f = path.join(HOME, `${newId('up')}.asset`); const { name, data } = await body(req, 18e6); try { fs.writeFileSync(f, Buffer.from(String(data), 'base64')); return json(res, 200, styleInfo(styles.addAsset(id, f, String(name)))); } finally { fs.rmSync(f, { force: true }); } }
     return json(res, 200, styleInfo(styles.update(id, await body(req))));
   }
+  if (p === '/api/library' && !write) return json(res, 200, library());
   if (p === '/api/projects') return json(res, 200, write ? view(store.create().id) : recent());
   if ((m = /^\/api\/projects\/([\w-]+)(?:\/(.*))?$/.exec(p))) {
     const [, pid, rest = ''] = m; store.get(pid);
@@ -169,17 +182,16 @@ async function route(req, res) {
     if (rest === 'uploads' && req.method === 'POST') {
       const { name, size, role } = await body(req);
       if (!(size > 0) || size > MAX_UPLOAD) throw new ClippyError('too_big', 'That file is empty or larger than 8 GB.');
-      const disk = fs.statfsSync(HOME);
-      if (disk.bavail * disk.bsize < size * 2 + 1024 ** 3) throw new ClippyError('disk_full', 'Your Mac is low on space. Free some up, then retry.');
+      disk.forUpload(size); // counts what other uploads were already promised
       const id = newId('up'); writeJson(`${uploadFile(pid, id)}.json`, { name: path.basename(String(name || 'video')).slice(0, 200), size, role: ROLES.includes(role) ? role : 'footage' });
       return json(res, 200, { id, received: 0, chunk: CHUNK });
     }
     let u;
     if ((u = /^uploads\/(\w+)$/.exec(rest))) return upload(req, res, pid, u[1], url);
     if (rest === 'messages' && req.method === 'POST') {
-      const { text, media, references: refs, referenceMode, style, clientId, provider } = await body(req);
+      const { text, media, references: refs, referenceMode, style, clientId, provider, task } = await body(req);
       const before = clientId && store.chat(pid).some((x) => x.clientId === clientId);
-      const j = ops.send(pid, { text, media: Array.isArray(media) ? media.map(String) : [], refs: Array.isArray(refs) ? refs.map(String) : [], referenceMode, ...(style !== undefined ? { style } : {}), clientId: String(clientId || newId('c')), providerId: provider || 'chatgpt' });
+      const j = ops.send(pid, { text, media: Array.isArray(media) ? media.map(String) : [], refs: Array.isArray(refs) ? refs.map(String) : [], referenceMode, ...(style !== undefined ? { style } : {}), ...(task && typeof task === 'object' ? { task } : {}), clientId: String(clientId || newId('c')), providerId: provider || 'chatgpt' });
       if (!before) enqueue(pid, j.id);
       return json(res, 200, view(pid));
     }
@@ -192,6 +204,7 @@ export async function serve({ lan = false, port = 4747 } = {}) {
   ops.recover().forEach(([pid, id]) => enqueue(pid, id)); ops.tidy(); setInterval(() => { try { ops.tidy(); } catch (e) { console.error(e); } }, 3600_000).unref();
   const handler = (req, res) => route(req, res).catch((e) => {
     if (res.headersSent) return res.destroy();
+    if (outOfSpace(e)) e = diskFull();
     if (e instanceof ClippyError) return json(res, e.code === 'not_found' ? 404 : e.code === 'busy' ? 409 : 400, { error: e.code, message: e.message });
     if (e.code !== 'ECONNRESET') console.error(e);
     json(res, 500, { error: 'unexpected', message: 'Something went wrong on your Mac.' });
