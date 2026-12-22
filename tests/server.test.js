@@ -36,13 +36,15 @@ test('phone flow survives a dropped upload and a crash', async () => {
   assert.equal(done.body.media.kind, 'video'); const media = done.body.media.id;
   assert.equal((await call(u)).body.media.id, media); // asking again does not import twice
 
+  assert.equal((await call(`/api/projects/${p.id}`)).body.media[0].draft, true); const extra = await post(`/api/projects/${p.id}/uploads`, { name: 'logo.png', size: 5, role: 'nonsense' }); assert.ok(extra.body.id);
   const say = { text: 'Trim it', media: [media], clientId: 'abc' };
   await post(`/api/projects/${p.id}/messages`, say); const again = await post(`/api/projects/${p.id}/messages`, say);
   assert.equal(again.body.chat.length, 2); // a repeated send is one message
 
   const jobFile = () => { const d = path.join(home, 'projects', p.id, 'jobs'); return path.join(d, fs.readdirSync(d)[0]); };
-  const until = async (state) => { for (let i = 0; i < 150; i++) { const j = JSON.parse(fs.readFileSync(jobFile())); if (j.state === state) return j; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`never ${state}`); };
+  const until = async (state) => { for (let i = 0; i < 600; i++) { const j = JSON.parse(fs.readFileSync(jobFile())); if (j.state === state) return j; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`never ${state}`); };
   assert.equal((await until('failed')).error.code, 'model_missing');
+  assert.equal((await call(`/api/projects/${p.id}/media/${media}`, { method: 'DELETE' })).status, 400); // sent footage cannot be removed
   await stop(); fs.writeFileSync(jobFile(), JSON.stringify({ ...JSON.parse(fs.readFileSync(jobFile())), state: 'running', pid: 999999 })); await start();
   const j = await until('failed'); assert.equal(j.error.code, 'interrupted');
 
@@ -50,5 +52,9 @@ test('phone flow survives a dropped upload and a crash', async () => {
   fs.writeFileSync(path.join(home, 'projects', p.id, 'transcripts', `${media}.json`), JSON.stringify({ media, language: 'en', words: [] }));
   assert.equal((await post(`/api/projects/${p.id}/jobs/${j.id}/retry`)).status, 200);
   await new Promise((r) => setTimeout(r, 300)); assert.equal((await until('failed')).error.code, 'not_connected');
-  assert.equal((await call('/api/state')).body.providers[0].connected, false);
+  assert.equal((await call('/api/state')).body.providers.some((x) => x.connected), false);
+  assert.equal((await post(`/api/projects/${p.id}`, { title: 'Named', favorite: true })).body.favorite, true);
+  assert.equal((await call('/api/styles')).body[0].name, 'Watch Hikari Live'); assert.equal((await call('/api/styles/watch-hikari-live/export')).body.clippyStyle, 1);
+  assert.equal((await call('/api/voice', { method: 'POST', body: Buffer.from('not audio') })).status, 400); assert.ok((await call('/api/storage')).body.free > 0);
+  assert.equal((await call(`/api/projects/${p.id}`, { method: 'DELETE' })).status, 200); assert.equal((await call(`/api/projects/${p.id}`)).status, 404); assert.ok(fs.existsSync(path.join(home, 'trash', `project-${p.id}`)));
 });

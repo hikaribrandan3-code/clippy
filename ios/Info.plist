@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSCameraUsageDescription</key><string>To scan the code on your Mac and film clips for an edit.</string>
+  <key>NSMicrophoneUsageDescription</key><string>To tell Clippy what you want and record voiceovers. Your voice only goes to your own Mac.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>To save your finished videos.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>To reach Clippy on your Mac.</string>
+  <key>UILaunchScreen</key><dict/>
+  <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+</dict></plist>

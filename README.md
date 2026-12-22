@@ -1,12 +1,12 @@
 # Clippy
 
-Edit video by chatting. Record on your phone, add the clip, say what you want, get the cut back in the conversation.
+Edit video by talking to it. Record on your phone, add the clips, say what you want in English, Portuguese, Spanish or a mix, and get finished videos back in the conversation.
 
-Your Mac does the work, so it must be on and awake. Your phone opens Clippy in Safari.
+Your Mac does the work, so it must be on and awake. Your phone opens Clippy in the iPhone app or in Safari.
 
 ## Start
 
-Needs a Mac with Node 22 or newer, FFmpeg and whisper.cpp (`brew install node ffmpeg whisper-cpp`), and the ChatGPT app or Codex signed in with ChatGPT.
+Needs a Mac with Node 22 or newer, FFmpeg and whisper.cpp (`brew install node ffmpeg whisper-cpp`), Xcode or its command line tools, and the ChatGPT app or Codex signed in with ChatGPT.
 
 ```bash
 npm install
@@ -24,22 +24,54 @@ With your phone, on the same Wi-Fi:
 npm run phone
 ```
 
-Scan the code it prints. The phone stays paired after that. To unpair every phone, delete `data/pairing.json` and restart.
+Scan the code it prints with the Clippy app. Your phone's camera works too and opens Safari. The phone stays connected after that. To disconnect every phone, delete `data/pairing.json` and restart.
 
 The speech model goes in `data/models/ggml-large-v3-turbo-q5_0.bin` (from huggingface.co/ggerganov/whisper.cpp).
 
-## Saving to Photos
+## The iPhone app
 
-iPhones only let a web page open the share sheet over a secure (https) address. On plain Wi-Fi the button says **Download video** and the file goes to Files. Over https it says **Save or share** and the share sheet offers Save Video. The simplest private https address is Tailscale on both devices, then `npm start` and `tailscale serve 4747`.
+Open `ios/Clippy.xcodeproj` in Xcode, choose your own team under Signing & Capabilities (change the bundle identifier if Xcode says it is taken), connect your iPhone and press Run. With a free Apple ID you have to press Run again every seven days.
 
-Plain Wi-Fi traffic is not encrypted, so use `npm run phone` at home and not on public Wi-Fi.
+The app saves straight to Photos, shares, vibrates, and uses the microphone. It only accepts the certificate shown in the code on your Mac's screen, so nothing else on the Wi-Fi can pose as your Mac.
+
+Safari works without the app. It warns once because your Mac made its own certificate, and saves through the share sheet.
+
+## What it can do
+
+- **Talk.** Tap the microphone, pause if you like, fix the text, send. Recordings are kept on the phone until they have become text. Add a voiceover from the + menu. Put names it should spell right in `data/words.txt`, one per line.
+- **References.** Add a video, picture or song to copy the style of. Use it once, or keep it as a style. References are never put in your video and are deleted after a day.
+- **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live` is included. When you correct an edit, Clippy may offer to remember it.
+- **Several videos from one message.** Each becomes its own edit that you can keep changing, and all can be saved at once.
+- **Two cameras.** Clips filmed at the same moment are lined up by their sound, for switches, split screens and replays.
+- **Effects.** Punch-ins, slow push, following a subject, paparazzi freeze, slow motion, speed, shake, flash, black and white, steadying, blurred background, picture in picture, whip, zoom and dissolve, chat comments, hearts, titles, sound effects and music that dips under speech.
+- **Checking.** Clippy looks at the finished video once and can correct it once before showing you.
+
+## Assistants
+
+| Assistant | Paid by | How to connect |
+| --- | --- | --- |
+| ChatGPT | Your ChatGPT plan | Sign in to the ChatGPT app or Codex on the Mac |
+| Claude | Your Claude plan | Install and sign in to Claude Code |
+| Gemini, Muse, custom | API key, billed for every request | `npm run connect gemini -- --model NAME` |
+| On this Mac | Free | Ollama, then `npm run connect local -- --model NAME` |
+
+A chat subscription does not include API use. Keys go in the macOS Keychain. An assistant is only shown as connected after it has completed a real request, and Clippy never changes assistant by itself. Dots is part of ChatGPT and has no connection of its own to plug in here.
+
+Only ChatGPT has been used for real edits so far. The others follow each service's published format and are untested with a real account.
 
 ## What leaves your Mac
 
-Video, sound and transcription stay on your Mac. To plan an edit, Clippy sends ChatGPT the transcript, the chat, file names and one small still frame of each item. It uses your ChatGPT plan, never an API key, and stops if the sign-in is not a ChatGPT plan.
+Your videos, sound, voice messages and transcription stay on your Mac. To plan an edit, Clippy sends the assistant you picked the transcript, the conversation, file names, notes about what happens in the clips, and sheets of small still pictures from the clips and references. After rendering it sends one sheet of the finished video to check it. With a model on your Mac nothing leaves.
 
-This use of Codex sign-in is for your own personal copy. OpenAI does not allow it for a commercial or hosted service; offering Clippy to others means moving to their Sign in with ChatGPT for apps.
+Codex sign-in is for your own personal copy. OpenAI does not allow it for a commercial or hosted service.
+
+## Limits
+
+- Different speakers are told apart by what is seen and said, not by their voices.
+- The background can be blurred around a whole picture, not cut out around a person.
+- The app has to stay open, or be reopened, to finish sending large clips.
+- Several long clips at once take minutes to prepare the first time. After that they are remembered.
 
 ## Files
 
-Each edit is one folder in `data/projects/`. The originals are never changed and every version is kept. `AGENTS.md` explains the folder and the commands for Claude Code, Codex or another agent. Credits are in `NOTICE`.
+Each edit is one folder in `data/projects/`. The originals are never changed and every version is kept. Deleted edits go to `data/trash/`. `AGENTS.md` explains the folder and the commands for Claude Code, Codex or another agent. Credits are in `NOTICE`.

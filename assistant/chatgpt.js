@@ -31,7 +31,7 @@ async function propose({ prompt, schema, images }) {
   try {
     const [schemaFile, out] = [path.join(tmp, 'schema.json'), path.join(tmp, 'out.json')];
     fs.writeFileSync(schemaFile, JSON.stringify(schema));
-    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--no-subagents', '-s', 'read-only', '-C', tmp,
+    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--no-subagents', '-c', 'model_reasoning_effort="medium"', '-s', 'read-only', '-C', tmp,
       ...['shell_tool', 'apps', 'browser_use', 'computer_use'].flatMap((f) => ['--disable', f]),
       '--output-schema', schemaFile, '-o', out, '--json', ...images.flatMap((f) => ['-i', f]), '-'];
     let failure = '';
@@ -42,7 +42,7 @@ async function propose({ prompt, schema, images }) {
     } catch (e) {
       const why = `${failure} ${e.detail || ''}`;
       if (e.code === 'timeout') throw new ClippyError('assistant_slow', 'ChatGPT took too long to answer. Try again.');
-      if (/usage limit|rate limit|quota/i.test(why)) throw new ClippyError('plan_limit', 'Your ChatGPT plan has reached its limit for now. Nothing was charged. Try again later.', why);
+      if (/usage limit|rate limit|quota/i.test(why)) { const when = /try again (at [\d:]+ ?[AP]M|in [\w ]{3,30}?)[.\s]/i.exec(why)?.[1]; throw new ClippyError('plan_limit', `Your ChatGPT plan has reached its limit for now. Nothing was charged. Try again ${when || 'later'}.`, why); }
       if (/401|unauthori|log ?in|sign ?in/i.test(why)) throw new ClippyError('signed_out', 'ChatGPT is signed out on your Mac. Sign in there, then try again.', why);
       throw new ClippyError('assistant_failed', 'ChatGPT could not be reached. Try again.', why);
     }
@@ -51,4 +51,4 @@ async function propose({ prompt, schema, images }) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-export const chatgpt = { id: 'chatgpt', label: 'ChatGPT', status, propose };
+export const chatgpt = { id: 'chatgpt', label: 'ChatGPT', billing: 'plan', status, propose };

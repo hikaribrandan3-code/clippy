@@ -3,7 +3,7 @@ Clippy includes code and rules adapted from these projects. Full licence texts a
 Montaj, https://github.com/theSamPadilla/montaj
 MIT License, Copyright (c) 2026 Sam Padilla
   engine/audio.js     speech-relative silence level, breath padding, expected word length (lib/speech_energy.py)
-  engine/captions.js  phrase grouping rules (lib/caption_group.py)
+  engine/phrases.js   phrase grouping rules (lib/caption_group.py)
   engine/plan.js      hesitation word lists (steps/speech/rm_fillers.py)
 All were rewritten in JavaScript and changed. No Montaj program, server or checkout is used.
 

@@ -1,0 +1,11 @@
+{
+  "name": "Watch Hikari Live",
+  "description": "A friend catching an unexpected moment on a live stream, in English and Brazilian Portuguese.",
+  "instructions": "Find the setup, the payoff and the reaction, and cut the dead time between them without cutting off an answer. Give each joke room. Keep real voices, horns, laughter and engines: when a horn or engine is the punchline, leave it alone, with no caption, comment or effect on top.\nCaption every spoken line twice with captions.lines: English in text, Brazilian Portuguese in second. Natural translations, not literal ones, the way friends talk. Star the punch word in both. Two to six words a line. Keep car names and model years.\nOne playful short chat comment where it earns a laugh, two or three in a longer video, in English or Portuguese, always newly written for this moment and kind to the people on screen. A small burst of hearts_and_likes goes with a real reaction.\nOn the funniest face or gesture, one paparazzi freeze of about 0.35 seconds, at most two in a video. Skip it when the movement or the sound is the payoff. A punch_in of 1.2 to 1.45 can land a line or a face.\nWhen two cameras filmed the same moment, switch at the reaction, label each clip with whose view it is, and do not repeat the same line from both. Never guess who is speaking from their language.",
+  "avoid": ["Reusing jokes, comments or timings from another video", "Effects on every line", "Covering faces with captions", "Noise reduction, which eats engines and street sound", "Music, unless asked for"],
+  "languages": ["en", "pt-BR"],
+  "aspect": "9:16",
+  "captions": { "enabled": true, "size": "large", "position": "lower_middle", "style": "outline", "font": "impact", "uppercase": true, "animation": "pop", "color": "#ffffff", "emphasis": "#ffe420", "secondColor": "#5ae8ff" },
+  "graphics": { "badge": "WATCH HIKARI", "badgeColor": "#e42322", "recTimer": true, "logo": "" },
+  "colour": { "look": "none", "brightness": 0, "contrast": 0, "saturation": 0 }
+}

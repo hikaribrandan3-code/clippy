@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compile, validate, DEFAULT_CAPTIONS } from '../engine/plan.js';
+import { compile, upgrade, validate as strict, DEFAULT_CAPTIONS } from '../engine/plan.js';
 import { gaps, levels, quietLine, tightenWords } from '../engine/audio.js';
-import { groupWords } from '../engine/captions.js';
+import { groupWords } from '../engine/phrases.js';
 import { wordsFromWhisper } from '../engine/transcribe.js';
+import { marked } from '../engine/plan.js';
+import { match, onsets } from '../engine/sync.js';
+import { effect } from '../engine/mix.js';
+import { commentsOffFaces } from '../engine/draw.js';
+import { believable, camera, steadying } from '../engine/render.js';
+import { pieces } from '../engine/voice.js';
 
+const validate = (e, m, t) => strict(upgrade(e), m, t); // plans from the first Clippy must keep working
 const media = [{ id: 'v', kind: 'video', duration: 10, fps: 30, width: 1080, height: 1920 }, { id: 'p', kind: 'photo', duration: 0, fps: 30, width: 1080, height: 1080 }];
 const W = (text, start, end) => ({ text, start, end });
 const words = [W('Hello', 1, 1.4), W('there.', 1.5, 1.9), W('Um,', 4, 4.3), W('start', 4.5, 4.8), W('now.', 4.9, 5.3), W('Bye.', 8, 8.5)];
@@ -45,7 +52,7 @@ test('captions fit the video, never overlap, and take fixes', () => {
 test('b-roll follows its words when the cut changes', () => {
   const b = { broll: [{ media: 'p', over: 'v', at: 8, duration: 5 }] };
   const [one, two] = [build(b), build({ ...b, pauses: { remove: false, maxPause: 0.45, wordless: false } })];
-  assert.ok(one.broll[0].from < two.broll[0].from); assert.equal(one.broll[0].to, one.frames);
+  assert.ok(one.layers[0].from < two.layers[0].from); assert.equal(one.layers[0].to, one.frames);
 });
 test('clips can be reordered', () => {
   const t = build({ clips: [{ media: 'v', from: 7.9, to: 8.6 }, { media: 'v', from: 1, to: 1.9 }] });
@@ -73,4 +80,33 @@ test('whisper pieces join into words and sound notes go', () => {
   const tok = (text, a, b) => ({ text, offsets: { from: a, to: b }, t_dtw: -1 });
   const out = wordsFromWhisper({ transcription: [{ tokens: [tok('[_BEG_]', 0, 0), tok(' Pea', 0, 200), tok('nut', 200, 400), tok(' (laughs)', 500, 900), tok(' ok', 1000, 1200), tok('.', 1200, 1200)] }] });
   assert.deepEqual(out.map((w) => w.text), ['Peanut', 'ok.']);
+});
+test('effects stay with their moment, and lost ones are reported', () => {
+  const fx = (at) => ({ type: 'punch_in', media: 'v', at, duration: 1, amount: 1.3, x: -1, y: -1 }); const t = build({ effects: [fx(8.1), fx(6.2)] });
+  assert.equal(t.effects.length, 1 + (t.dropped.length ? 0 : 1)); assert.ok(t.effects.at(-1).from < 8.1 * 30);
+  const z = camera({ ...t, effects: [{ type: 'punch_in', from: 0, to: 30, amount: 1.3, x: 0.9, y: 0.1 }] }, 15, { ...t.segments[0], focus: 'center' }, 0.5, () => [0.5, 0.5]); assert.ok(Math.abs(z.zoom - 1.3) < 0.01 && z.x > 0.85);
+});
+test('slow motion and speed change length exactly', () => {
+  const off = { remove: false, maxPause: 0.45, wordless: false }; const clips = (speed) => [{ media: 'v', from: 1, to: 5, speed, focus: 'auto', fit: 'fill', steady: false, label: '', transition: 'none' }];
+  assert.ok(Math.abs(build({ clips: clips(2), pauses: off }).duration - 2) < 0.2); const plainRun = build({ clips: clips(1), pauses: off }).duration; const t = build({ clips: clips(1), pauses: off, effects: [{ type: 'slow_motion', media: 'v', at: 2, duration: 1, amount: 0.5, x: -1, y: -1 }] });
+  assert.ok(t.duration > plainRun + 0.6 && t.duration < plainRun + 1.05, `${plainRun} ${t.duration}`); assert.equal(t.segments.reduce((n, s) => n + s.len, 0), t.frames); t.segments.forEach((s, i) => assert.equal(s.at, i ? t.segments[i - 1].at + t.segments[i - 1].len : 0));
+});
+test('written captions carry two languages and punch words', () => {
+  assert.deepEqual(marked("Let's *go now!* ok*ay*"), [{ text: "Let's", hot: false }, { text: 'go', hot: true }, { text: 'now!', hot: true }, { text: 'okay', hot: true }]);
+  const t = build({ captions: { ...DEFAULT_CAPTIONS, enabled: true, lines: [{ media: 'v', from: 1, to: 2, text: 'Hello *there*', second: 'Olá *aí*', color: '' }] } });
+  assert.equal(t.captions.length, 1); assert.equal(t.captions[0].second[1].hot, true); assert.ok(t.captions[0].words[1].from > t.captions[0].words[0].from);
+});
+test('two microphones line up, strangers do not', () => {
+  let seed = 3; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; const loud = Array.from({ length: 200 }, () => rnd() > 0.55); const sound = new Int16Array(8000 * 20).map((_, i) => (rnd() - 0.5) * (loud[Math.floor(i / 800)] ? 20000 : 900));
+  const hiss = (a, gain) => a.map((v) => v * gain + (rnd() - 0.5) * 1500); const a = onsets(hiss(sound.slice(0, 8000 * 14), 1)), b = onsets(hiss(sound.slice(8000 * 5), 0.4)); const m = match(a, b, 6, 3); assert.ok(Math.abs(m.offset - 5) < 0.03 && m.stands > 6, JSON.stringify(m));
+  const other = onsets(new Int16Array(8000 * 14).map(() => (rnd() - 0.5) * 9000)); assert.ok(match(a, other, 2, 3).stands < 5);
+});
+test('sound effects are audible and safe; steadying is gentle; long speech splits at pauses', () => {
+  for (const n of ['shutter', 'whoosh', 'pop', 'ding', 'boom', 'riser', 'click', 'record_scratch']) { const d = effect(n); const peak = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0); assert.ok(peak > 0.05 && peak <= 1.5 && d.every(Number.isFinite), `${n} ${peak}`); }
+  assert.deepEqual(believable([[0, 0], [0.01, 0], [0.7, 0.7], [0.01, 0], [0, 0]])[2], [0.01, 0]); const s = steadying(Array.from({ length: 90 }, (_, i) => [i % 2 ? 0.01 : -0.01, 0]), 30); assert.ok(s.every(([x]) => Math.abs(x) <= 0.045) && Math.abs(s[45][0]) > 0.003);
+  const e = Array.from({ length: 6000 }, (_, i) => (i % 1500 > 1400 ? -70 : -20)); const p = pieces(e); assert.ok(p.length >= 3 && p.every(([a, b]) => b - a <= 20.01)); assert.equal(p.at(-1)[1], 60); for (const [, cut] of p.slice(0, -1)) assert.ok((cut * 100) % 1500 > 1400);
+});
+test('a chat comment moves when a face is in its place', () => {
+  const place = (faces) => { const t = { captions: [], texts: [{ kind: 'comment', from: 0, to: 60 }] }; commentsOffFaces(t, () => faces); return t.texts[0].y; };
+  assert.equal(place([]), 0.7734); assert.equal(place([[0.1, 0.72, 0.3, 0.2]]), 0.14); assert.equal(place([[0.8, 0.72, 0.2, 0.2]]), 0.7734);
 });

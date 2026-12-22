@@ -13,7 +13,9 @@ node bin/clippy.js apply <project> /tmp/plan.json --request "what they asked" --
 node bin/clippy.js result <project>                  path of the finished video
 ```
 
-Also: `new`, `add <project> <files>`, `transcript` (every word with its number), `schema` (all plan settings, described), `render <project> [version]`, `ask <project> "request"` (uses the person's ChatGPT plan), `retry <project>`. Output is JSON. Errors go to stderr as JSON with exit code 1.
+For several videos from the same footage, run `branch <project> "title"` for each one and `apply` to the project it returns. `watch <project>` makes sheets of frames with times on them: look at them before cutting. `styles` lists saved styles, and `styles <id>` shows one in full.
+
+Also: `new`, `save-style`, `storage`, `hear`, `connect`, `add <project> <files>`, `transcript` (every word with its number), `schema` (all plan settings, described), `render <project> [version]`, `ask <project> "request"` (uses the person's ChatGPT plan), `retry <project>`. Output is JSON. Errors go to stderr as JSON with exit code 1.
 
 `inspect` is enough to pick up a conversation you were not part of. You are the editor: write the plan yourself, no other AI is needed.
 
@@ -42,6 +44,10 @@ data/projects/<id>/
 
 `CLIPPY_HOME` moves the whole data folder.
 
+`analysis/<m>.json` holds shots, sounds, faces, on-screen text, movement and moments. `references/` holds things to learn a style from: never use them as footage. A project with a `parent` is one of several videos from that edit; its media are links to the same files.
+
+Beside `projects/`: `styles/` (saved styles with their earlier versions), `memory.json`, `trash/`.
+
 ## The code
 
 | Path | Job |
@@ -49,10 +55,16 @@ data/projects/<id>/
 | `engine/ops.js` | Every operation. The CLI and server only call this. |
 | `engine/plan.js` | Plan schema, checks, and plan to frames (pure functions) |
 | `engine/audio.js` | Where speech and pauses are |
-| `engine/captions.js`, `render.js`, `media.js`, `transcribe.js`, `store.js` | As named |
-| `assistant/index.js` | Provider list. `chatgpt.js` is the one connection. |
-| `server/index.js`, `web/` | The phone app |
+| `engine/analyze.js`, `native/eyes.swift` | What is in the footage: shots, sounds, faces, text, movement |
+| `engine/sync.js` | Lines up cameras by sound |
+| `engine/render.js`, `draw.js`, `phrases.js`, `mix.js` | Picture, captions and graphics, sound |
+| `engine/styles.js`, `references.js` | Styles, memory, references |
+| `engine/voice.js`, `review.js` | Spoken messages; checking a finished video |
+| `engine/media.js`, `transcribe.js`, `store.js` | As named |
+| `assistant/index.js` | Provider list. `chatgpt.js`, `claude.js`, and `api.js` for anything that speaks the common chat format. |
+| `server/index.js`, `server/tls.js`, `web/` | The phone screens and the secure address |
+| `ios/` | The iPhone app: a shell around `web/` that adds Photos, sharing and haptics |
 
-To add an assistant, write one file exporting `{ id, label, status, propose }` and list it in `assistant/index.js`. Projects and rendering do not change. Never fall back to a paid API by yourself: a billed provider must be its own entry that the person picks.
+To add an assistant, write one file exporting `{ id, label, billing, status, propose }` and list it in `assistant/index.js`. Projects and rendering do not change. Never fall back to a paid API by yourself: a billed provider must be its own entry that the person picks.
 
 Run `npm test` after engine changes. Keep borrowed code credited in `NOTICE`.

@@ -1,18 +1,21 @@
 // The phone app's server. It only translates HTTP to engine/ops.js.
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
+import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
 import { randomInt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import qr from 'qrcode-terminal';
 import * as ops from '../engine/ops.js';
+import { hear } from '../engine/voice.js';
+import { address, certificate, hostName } from './tls.js';
 import { providers } from '../assistant/index.js';
 import { APP_ROOT, ClippyError, HOME, newId, readJson, round3, writeJson } from '../engine/util.js';
 
-const { store } = ops;
+const { store, styles, references } = ops;
 const WEB = path.join(APP_ROOT, 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.webmanifest': 'application/manifest+json' };
-const MAX_UPLOAD = 8 * 1024 ** 3; const CHUNK = 8 * 1024 ** 2;
+const ROLES = ['footage', 'reference', 'voiceover', 'music', 'brand']; const MAX_UPLOAD = 8 * 1024 ** 3; const CHUNK = 8 * 1024 ** 2;
 
 // ── pairing ─────────────────────────────────────────────────────────────────
 const KEY_FILE = path.join(HOME, 'pairing.json');
@@ -42,21 +45,26 @@ const exportInfo = (pid, v) => {
   const f = store.dir(pid, 'exports', `v${v}.mp4`);
   if (!fs.existsSync(f)) return null;
   const t = store.plan(pid, v).timeline;
-  return { version: v, duration: t.duration, width: t.width, height: t.height, size: fs.statSync(f).size, video: `/files/${pid}/exports/v${v}.mp4`, poster: `/files/${pid}/exports/v${v}.jpg` };
+  return { version: v, duration: t.duration, width: t.width, height: t.height, size: fs.statSync(f).size, video: `/files/${pid}/exports/v${v}.mp4`, poster: `/files/${pid}/exports/v${v}.jpg`, ...(fs.existsSync(store.dir(pid, 'exports', `v${v}.loop.mp4`)) ? { loop: `/files/${pid}/exports/v${v}.loop.mp4` } : {}), name: store.get(pid).title };
 };
-const mediaInfo = (pid, m) => ({ id: m.id, kind: m.kind, name: m.name, duration: m.duration, thumb: `/files/${pid}/media/${m.id}.thumb.jpg` });
-const jobInfo = (j) => ({ id: j.id, state: j.state, stage: j.stage, progress: j.progress, version: j.version, error: j.error && { code: j.error.code, message: j.error.message } });
+const mediaInfo = (pid, m) => ({ id: m.id, kind: m.kind, role: m.role || 'footage', name: m.name, duration: m.duration, draft: !!m.draft, thumb: m.kind === 'audio' ? null : `/files/${pid}/media/${m.id}.thumb.jpg` });
+const refInfo = (pid, r) => ({ id: r.id, kind: r.kind, role: 'reference', name: r.name, duration: r.duration, draft: !!r.draft, thumb: r.kind === 'audio' ? null : `/files/${pid}/references/${r.id}.thumb.jpg` });
+const jobInfo = (j) => ({ id: j.id, state: j.state, stage: j.stage, detail: j.detail, steps: j.steps || [], progress: j.progress, version: j.version, error: j.error && { code: j.error.code, message: j.error.message } });
+function videoInfo({ project, version }) { try { return store.exists(project) ? { project, title: store.get(project).title, info: exportInfo(project, store.currentVersion(project) ?? version) } : null; } catch { return null; } }
 function view(pid) {
-  const p = store.get(pid);
-  return { id: pid, title: p.title, media: p.media.map((m) => mediaInfo(pid, m)), chat: store.chat(pid), jobs: Object.fromEntries(store.jobs(pid).map((j) => [j.id, jobInfo(j)])), versions: Object.fromEntries(store.versions(pid).map((v) => [v, exportInfo(pid, v)]).filter(([, x]) => x)) };
+  const p = store.get(pid); let style = null; try { style = p.style ? styles.get(p.style) : null; } catch { /* deleted since */ }
+  return { id: pid, title: p.title, favorite: !!p.favorite, parent: p.parent && store.exists(p.parent) ? { id: p.parent, title: store.get(p.parent).title } : null, style: style && { id: style.id, name: style.name },
+    media: [...p.media.map((m) => mediaInfo(pid, m)), ...(p.references || []).map((r) => refInfo(pid, r))], chat: store.chat(pid).map((m) => (m.videos ? { ...m, videos: m.videos.map(videoInfo).filter((v) => v?.info) } : m)),
+    jobs: Object.fromEntries(store.jobs(pid).map((j) => [j.id, jobInfo(j)])), versions: Object.fromEntries(store.versions(pid).map((v) => [v, exportInfo(pid, v)]).filter(([, x]) => x)) };
 }
 function recent() {
-  return store.list().filter((p) => store.chat(p.id).length).map((p) => {
-    const v = store.currentVersion(p.id); const j = store.jobs(p.id).at(-1);
-    return { id: p.id, title: p.title, updatedAt: p.updatedAt, state: j?.state ?? 'done', versions: store.versions(p.id).length, duration: v ? store.plan(p.id, v).timeline.duration : null,
-      thumb: v ? `/files/${p.id}/exports/v${v}.jpg` : p.media[0] ? mediaInfo(p.id, p.media[0]).thumb : null };
+  return store.list().map((p) => [p, store.chat(p.id)]).filter(([, chat]) => chat.length).map(([p, chat]) => {
+    const v = store.currentVersion(p.id); const j = store.jobs(p.id).at(-1); const e = v && exportInfo(p.id, v); const first = p.media.find((m) => m.kind !== 'audio');
+    return { id: p.id, title: p.title, favorite: !!p.favorite, parent: p.parent || null, updatedAt: p.updatedAt, state: j?.state ?? 'done', versions: store.versions(p.id).filter((x) => fs.existsSync(store.dir(p.id, 'exports', `v${x}.mp4`))).length, duration: e ? e.duration : null, loop: e?.loop || null,
+      words: chat.filter((m) => m.role === 'user').map((m) => m.text).join(' ').slice(0, 3000), thumb: e ? e.poster : first ? mediaInfo(p.id, first).thumb : null };
   });
 }
+const styleInfo = (s) => ({ ...s, assets: s.assets.map(({ id, name, kind }) => ({ id, name, kind })) });
 
 // ── http helpers ────────────────────────────────────────────────────────────
 function json(res, status, body) { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); }
@@ -86,7 +94,8 @@ const finishing = new Map();
 async function upload(req, res, pid, id, url) {
   const f = uploadFile(pid, id); const meta = readJson(`${f}.json`, null);
   if (!meta) throw new ClippyError('not_found', 'That upload expired. Send it again.');
-  if (meta.media) return json(res, 200, { received: meta.size, media: mediaInfo(pid, store.media(pid, meta.media)) });
+  const info = (id) => (meta.role === 'reference' ? refInfo(pid, references.list(pid).find((r) => r.id === id) || { id }) : mediaInfo(pid, store.media(pid, id)));
+  if (meta.media) return json(res, 200, { received: meta.size, media: info(meta.media) });
   const have = () => (fs.existsSync(f) ? fs.statSync(f).size : 0);
   if (req.method === 'PUT') {
     if (Number(url.searchParams.get('offset')) !== have()) { req.resume(); return json(res, 409, { received: have() }); }
@@ -94,8 +103,8 @@ async function upload(req, res, pid, id, url) {
     try { for await (const c of req) { n += c.length; if (n > CHUNK + 1024 || have() + c.length > meta.size) throw new ClippyError('too_big', 'That piece is larger than expected.'); fs.writeSync(fd, c); } } finally { fs.closeSync(fd); }
   }
   if (have() < meta.size) return json(res, 200, { received: have() });
-  if (!finishing.has(id)) finishing.set(id, ops.importFile(pid, f, { name: meta.name, move: true }).then((m) => { writeJson(`${f}.json`, { ...meta, media: m.id }); return m; }).finally(() => finishing.delete(id)));
-  return json(res, 200, { received: meta.size, media: mediaInfo(pid, await finishing.get(id)) });
+  if (!finishing.has(id)) finishing.set(id, (meta.role === 'reference' ? references.add(pid, f, { name: meta.name, move: true }) : ops.importFile(pid, f, { name: meta.name, move: true, role: meta.role })).then((m) => { store.update(pid, (p) => { for (const x of [...p.media, ...(p.references || [])]) if (x.id === m.id) x.draft = true; }); writeJson(`${f}.json`, { ...meta, media: m.id }); return m; }).finally(() => finishing.delete(id)));
+  return json(res, 200, { received: meta.size, media: info((await finishing.get(id)).id) });
 }
 
 async function route(req, res) {
@@ -123,53 +132,83 @@ async function route(req, res) {
   if (!same(cookie, token)) return json(res, 401, { error: 'pair', message: 'Pair this phone with your Mac first.' });
 
   let m;
-  if ((m = /^\/files\/([\w-]+)\/(exports|media)\/((?:v\d+\.(?:mp4|jpg))|(?:m_[a-f0-9]+\.thumb\.jpg))$/.exec(p))) {
+  if ((m = /^\/files\/([\w-]+)\/(exports|media|references)\/((?:v\d+\.(?:mp4|jpg|loop\.mp4))|(?:(?:m|ref)_[a-f0-9]+\.thumb\.jpg))$/.exec(p))) {
     const name = /mp4$/.test(m[3]) && url.searchParams.has('download') ? `Clippy ${m[3]}` : null;
     // A version can be rendered again after an engine fix, so exports are checked for freshness.
     return sendFile(req, res, store.dir(m[1], m[2], m[3]), { download: name, cache: 'private, no-cache' });
   }
   if (p === '/api/state' && !write) return json(res, 200, { providers: await providers() });
+  if (p === '/api/voice' && req.method === 'POST') {
+    const dir = path.join(HOME, 'voice'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, `${newId('v')}.audio`); const fd = fs.openSync(f, 'w', 0o600); let n = 0;
+    try { for await (const c of req) { n += c.length; if (n > 200e6) throw new ClippyError('too_big', 'That recording is too long. Keep it under an hour.'); fs.writeSync(fd, c); } fs.closeSync(fd); return json(res, 200, await hear(f)); } finally { fs.rmSync(f, { force: true }); }
+  }
+  if (p === '/api/storage') { if (write) { const r = ops.clean(); return json(res, 200, { ...r, ...ops.storage() }); } return json(res, 200, ops.storage()); }
+  if (p === '/api/memory') { if (write) { const { text, style, forget } = await body(req); if (forget) styles.forget(String(forget)); else styles.remember(text, style || null); } return json(res, 200, styles.memory()); }
+  if (p === '/api/styles') { if (!write) return json(res, 200, styles.list().map(styleInfo)); return json(res, 200, styleInfo(styles.importStyle(await body(req, 40e6)))); }
+  let k;
+  if ((k = /^\/api\/styles\/([a-z0-9-]+)(?:\/(\w+))?$/.exec(p))) {
+    const [, id, act] = k;
+    if (req.method === 'DELETE') { styles.remove(id); return json(res, 200, { ok: true }); }
+    if (!write) { if (act === 'export') { res.setHeader('content-disposition', `attachment; filename="${id}.clippystyle.json"`); return json(res, 200, styles.exportStyle(id)); } return json(res, 200, { ...styleInfo(styles.get(id)), history: styles.versions(id) }); }
+    if (act === 'duplicate') return json(res, 200, styleInfo(styles.duplicate(id)));
+    if (act === 'restore') return json(res, 200, styleInfo(styles.restore(id, (await body(req)).version)));
+    if (act === 'assets') { const f = path.join(HOME, `${newId('up')}.asset`); const { name, data } = await body(req, 18e6); try { fs.writeFileSync(f, Buffer.from(String(data), 'base64')); return json(res, 200, styleInfo(styles.addAsset(id, f, String(name)))); } finally { fs.rmSync(f, { force: true }); } }
+    return json(res, 200, styleInfo(styles.update(id, await body(req))));
+  }
   if (p === '/api/projects') return json(res, 200, write ? view(store.create().id) : recent());
   if ((m = /^\/api\/projects\/([\w-]+)(?:\/(.*))?$/.exec(p))) {
     const [, pid, rest = ''] = m; store.get(pid);
     if (!rest && !write) return json(res, 200, view(pid));
+    if (!rest && req.method === 'DELETE') { ops.remove(pid); return json(res, 200, { ok: true }); }
+    if (!rest && write) { const b = await body(req); store.update(pid, (x) => { if (typeof b.title === 'string' && b.title.trim()) x.title = b.title.trim().slice(0, 80); if (typeof b.favorite === 'boolean') x.favorite = b.favorite; if (b.style !== undefined) x.style = b.style ? styles.get(b.style).id : null; }); return json(res, 200, view(pid)); }
+    if (rest === 'duplicate' && write) return json(res, 200, view(ops.duplicate(pid).id));
+    if (rest === 'style' && write) { const { version, name } = await body(req); const s = styles.fromEdit(store.plan(pid, Number(version)).edit, { name, requests: store.chat(pid).filter((x) => x.role === 'user').map((x) => x.text).slice(-6) }); store.update(pid, (x) => { x.style = s.id; }); return json(res, 200, styleInfo(s)); }
+    let w; if ((w = /^media\/(m_[a-f0-9]+)$/.exec(rest)) && req.method === 'DELETE') { ops.dropDraft(pid, w[1]); return json(res, 200, view(pid)); }
+    if ((w = /^versions\/(\d+)\/restore$/.exec(rest)) && write) { ops.restore(pid, Number(w[1])); return json(res, 200, view(pid)); }
+    if ((w = /^references\/(ref_[a-f0-9]+)$/.exec(rest)) && req.method === 'DELETE') { references.drop(pid, w[1]); return json(res, 200, view(pid)); }
     if (rest === 'uploads' && req.method === 'POST') {
-      const { name, size } = await body(req);
+      const { name, size, role } = await body(req);
       if (!(size > 0) || size > MAX_UPLOAD) throw new ClippyError('too_big', 'That file is empty or larger than 8 GB.');
       const disk = fs.statfsSync(HOME);
       if (disk.bavail * disk.bsize < size * 2 + 1024 ** 3) throw new ClippyError('disk_full', 'Your Mac is low on space. Free some up, then retry.');
-      const id = newId('up'); writeJson(`${uploadFile(pid, id)}.json`, { name: path.basename(String(name || 'video')).slice(0, 200), size });
+      const id = newId('up'); writeJson(`${uploadFile(pid, id)}.json`, { name: path.basename(String(name || 'video')).slice(0, 200), size, role: ROLES.includes(role) ? role : 'footage' });
       return json(res, 200, { id, received: 0, chunk: CHUNK });
     }
     let u;
     if ((u = /^uploads\/(\w+)$/.exec(rest))) return upload(req, res, pid, u[1], url);
     if (rest === 'messages' && req.method === 'POST') {
-      const { text, media, clientId, provider } = await body(req);
+      const { text, media, references: refs, referenceMode, style, clientId, provider } = await body(req);
       const before = clientId && store.chat(pid).some((x) => x.clientId === clientId);
-      const j = ops.send(pid, { text, media: Array.isArray(media) ? media.map(String) : [], clientId: String(clientId || newId('c')), providerId: provider || 'chatgpt' });
+      const j = ops.send(pid, { text, media: Array.isArray(media) ? media.map(String) : [], refs: Array.isArray(refs) ? refs.map(String) : [], referenceMode, ...(style !== undefined ? { style } : {}), clientId: String(clientId || newId('c')), providerId: provider || 'chatgpt' });
       if (!before) enqueue(pid, j.id);
       return json(res, 200, view(pid));
     }
-    if ((u = /^jobs\/(\w+)\/retry$/.exec(rest)) && req.method === 'POST') { ops.retry(pid, u[1]); enqueue(pid, u[1]); return json(res, 200, view(pid)); }
+    if ((u = /^jobs\/(\w+)\/retry$/.exec(rest)) && req.method === 'POST') { const { provider: other } = await body(req); ops.retry(pid, u[1], other || null); enqueue(pid, u[1]); return json(res, 200, view(pid)); }
   }
   return json(res, 404, { error: 'not_found', message: 'Not found.' });
 }
 
 export async function serve({ lan = false, port = 4747 } = {}) {
-  ops.recover().forEach(([pid, id]) => enqueue(pid, id));
-  const server = http.createServer((req, res) => route(req, res).catch((e) => {
+  ops.recover().forEach(([pid, id]) => enqueue(pid, id)); ops.tidy(); setInterval(() => { try { ops.tidy(); } catch (e) { console.error(e); } }, 3600_000).unref();
+  const handler = (req, res) => route(req, res).catch((e) => {
     if (res.headersSent) return res.destroy();
     if (e instanceof ClippyError) return json(res, e.code === 'not_found' ? 404 : e.code === 'busy' ? 409 : 400, { error: e.code, message: e.message });
     if (e.code !== 'ECONNRESET') console.error(e);
     json(res, 500, { error: 'unexpected', message: 'Something went wrong on your Mac.' });
-  }));
-  await new Promise((ok, no) => { server.once('error', (e) => no(e.code === 'EADDRINUSE' ? new ClippyError('port_busy', `Port ${port} is already in use. Clippy may already be running.`) : e)); server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', ok); });
-  const key = pairingKey(); const pretty = key.match(/.{4}/g).join('-');
-  console.log(`Clippy is running.\n\n  On this Mac:   http://localhost:${port}/#pair=${key}`);
-  if (lan) {
-    const ip = Object.values(os.networkInterfaces()).flat().find((i) => i.family === 'IPv4' && !i.internal)?.address;
-    if (ip) { const link = `http://${ip}:${port}/#pair=${key}`; console.log(`  On your phone: ${link}\n\nScan with the phone camera (same Wi-Fi):\n`); qr.generate(link, { small: true }, (c) => console.log(c)); }
+  });
+  const listen = (s, ...at) => new Promise((ok, no) => { s.once('error', (e) => no(e.code === 'EADDRINUSE' ? new ClippyError('port_busy', `Port ${port} is already in use. Clippy may already be running.`) : e)); s.listen(...at, ok); });
+  const key = pairingKey(); const pretty = key.match(/.{4}/g).join('-'); const plain = http.createServer(handler); let server = plain;
+  if (!lan) await listen(plain, port, '127.0.0.1');
+  else {
+    // One port for both: a phone always gets the encrypted side, this Mac can use either.
+    const { key: secret, cert, fingerprint } = await certificate(); const secure = https.createServer({ key: secret, cert }, (req, res) => { req.headers['x-forwarded-proto'] = 'https'; return handler(req, res); });
+    const outside = http.createServer((req, res) => { res.writeHead(308, { location: `https://${req.headers.host}${req.url}` }); res.end(); });
+    server = net.createServer((c) => { c.on('error', () => {}); c.once('readable', () => { const first = c.read(1); if (!first) return c.destroy(); c.unshift(first); const mine = /^(::ffff:)?127\.|^::1$/.test(c.remoteAddress || ''); (first[0] === 22 ? secure : mine ? plain : outside).emit('connection', c); }); });
+    await listen(server, port, '0.0.0.0');
+    const host = await hostName(); const ip = address(); const link = `https://${host || ip}:${port}/#pair=${key}&cert=${fingerprint}`;
+    console.log(`Scan with the Clippy app, or with the phone camera to use Safari (same Wi-Fi):\n`); qr.generate(link, { small: true }, (c) => console.log(c)); console.log(`  On your phone: ${link.split('#')[0]}\n  Safari warns once because this Mac made its own certificate. The Clippy app does not.\n  Certificate:   ${fingerprint.slice(0, 16)}...`);
   }
+  console.log(`Clippy is running.\n\n  On this Mac:   http://localhost:${port}/#pair=${key}`);
   console.log(`  Pairing code:  ${pretty}\n  Projects:      ${store.PROJECTS}\n`);
   return server;
 }

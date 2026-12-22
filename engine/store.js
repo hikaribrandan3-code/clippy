@@ -32,7 +32,7 @@ export function locked(id, fn) {
 
 export function create(title = 'New edit') {
   const id = `${new Date().toISOString().slice(0, 10)}-${newId('p').slice(2)}`;
-  for (const d of ['media', 'transcripts', 'plans', 'jobs', 'exports', 'work']) fs.mkdirSync(dir(id, d), { recursive: true });
+  for (const d of ['media', 'transcripts', 'analysis', 'plans', 'jobs', 'exports', 'work']) fs.mkdirSync(dir(id, d), { recursive: true });
   writeJson(dir(id, 'project.json'), { schema: 1, id, title, createdAt: now(), updatedAt: now(), media: [] });
   writeJson(dir(id, 'chat.json'), []);
   return get(id);

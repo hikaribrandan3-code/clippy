@@ -38,7 +38,7 @@ export function wordsFromWhisper(json) {
 /** Speech to words, on this Mac. Cached per source: the footage never changes, so neither does its transcript. */
 export async function transcribe(pid, m, onProgress) {
   const file = store.dir(pid, 'transcripts', `${m.id}.json`);
-  if (m.kind !== 'video' || fs.existsSync(file)) return;
+  if (m.kind === 'photo' || m.role === 'music' || fs.existsSync(file)) return;
   if (!m.hasAudio) { writeJson(file, { media: m.id, language: null, words: [] }); return; }
   if (!fs.existsSync(MODEL)) throw new ClippyError('model_missing', 'The speech model is missing from this Mac, so Clippy cannot hear the video.', `Expected at ${MODEL}`);
   const base = store.dir(pid, 'work', `${m.id}.whisper`);
