@@ -26,12 +26,12 @@ async function look() {
   } catch { return { ready: false, note: 'ChatGPT is signed out on your Mac. Run: codex login' }; }
 }
 
-async function propose({ prompt, schema, images }) {
+async function propose({ prompt, schema, images }, model) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clippy-plan-'));
   try {
     const [schemaFile, out] = [path.join(tmp, 'schema.json'), path.join(tmp, 'out.json')];
     fs.writeFileSync(schemaFile, JSON.stringify(schema));
-    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--no-subagents', '-c', 'model_reasoning_effort="medium"', '-s', 'read-only', '-C', tmp,
+    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--no-subagents', ...(model ? ['-m', model] : []), '-c', 'model_reasoning_effort="medium"', '-s', 'read-only', '-C', tmp,
       ...['shell_tool', 'apps', 'browser_use', 'computer_use'].flatMap((f) => ['--disable', f]),
       '--output-schema', schemaFile, '-o', out, '--json', ...images.flatMap((f) => ['-i', f]), '-'];
     let failure = '';
@@ -46,9 +46,16 @@ async function propose({ prompt, schema, images }) {
       if (/401|unauthori|log ?in|sign ?in/i.test(why)) throw new ClippyError('signed_out', 'ChatGPT is signed out on your Mac. Sign in there, then try again.', why);
       throw new ClippyError('assistant_failed', 'ChatGPT could not be reached. Try again.', why);
     }
-    try { return { value: JSON.parse(fs.readFileSync(out, 'utf8')), model: 'codex default' }; }
+    try { return { value: JSON.parse(fs.readFileSync(out, 'utf8')), model: model || 'codex default' }; }
     catch { throw new ClippyError('assistant_unclear', 'ChatGPT did not return a usable edit. Try again.'); }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-export const chatgpt = { id: 'chatgpt', label: 'ChatGPT', billing: 'plan', status, propose };
+const make = (id, model, label, about) => ({ id, label, about, billing: 'plan', status, propose: (request) => propose(request, model), mark: (request) => propose(request, model === 'gpt-6-luna' ? 'gpt-6.2-sol' : model) }); // Luna traced a windshield wrong when measured
+/** The first keeps its id, so choices already saved on a phone still work. It lets ChatGPT pick the model. */
+export const chatgpts = [
+  make('chatgpt', null, 'ChatGPT', 'ChatGPT picks the model'),
+  make('chatgpt-luna', 'gpt-6-luna', 'ChatGPT Luna', 'Fast, for easier edits'),
+  make('chatgpt-sol', 'gpt-6.2-sol', 'ChatGPT Sol', 'Fast, for everyday edits'),
+  make('chatgpt-astra', 'gpt-6.3-astra', 'ChatGPT Astra', 'The most capable'),
+];

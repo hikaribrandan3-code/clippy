@@ -4,11 +4,11 @@
 // Nothing here ever switches provider by itself.
 import path from 'node:path';
 import { ClippyError, HOME, now, readJson, writeJson } from '../engine/util.js';
-import { chatgpt } from './chatgpt.js';
+import { chatgpts } from './chatgpt.js';
 import { claudes } from './claude.js';
 import { services } from './api.js';
 
-const PROVIDERS = [chatgpt, ...claudes, ...services];
+const PROVIDERS = [...chatgpts, ...claudes, ...services];
 const PROOF = path.join(HOME, 'providers.json');
 
 export function provider(id) {

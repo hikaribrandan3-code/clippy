@@ -51,7 +51,7 @@ Safari works without the app. It warns once because your Mac made its own certif
 
 | Assistant | Paid by | How to connect |
 | --- | --- | --- |
-| ChatGPT | Your ChatGPT plan | Sign in to the ChatGPT app or Codex on the Mac |
+| ChatGPT, or its Luna, Sol or Astra model | Your ChatGPT plan | Sign in to the ChatGPT app or Codex on the Mac |
 | Claude Haiku, Sonnet or Opus | Your Claude plan | Install and sign in to Claude Code |
 | Gemini, Muse, custom | API key, billed for every request | `npm run connect gemini -- --model NAME` |
 | On this Mac | Free | Ollama, then `npm run connect local -- --model NAME` |
