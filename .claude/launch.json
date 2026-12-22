@@ -1,0 +1,1 @@
+{ "version": "0.0.1", "configurations": [{ "name": "clippy", "runtimeExecutable": "node", "runtimeArgs": ["bin/clippy.js", "serve"], "port": 4747 }] }

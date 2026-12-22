@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clippy">
+<title>Clippy</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<script src="/intro.js"></script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" hidden>
+  <symbol id="scissors" viewBox="230 280 800 720">
+    <g class="blade a"><path d="M524 580 952 820"/><circle cx="408" cy="463" r="132"/></g>
+    <g class="blade b"><path d="M524 692 952 462"/><circle cx="408" cy="817" r="132"/></g>
+    <circle class="pin" cx="627" cy="636" r="35"/>
+  </symbol>
+</svg>
+
+<div class="app" id="app">
+  <header>
+    <button class="brand" id="home" aria-label="Clippy, new edit"><svg class="mark" id="mark" aria-hidden="true"><use href="#scissors"/></svg><span>Clippy</span></button>
+    <button class="pill" id="assistant" aria-haspopup="menu" aria-expanded="false"><span id="assistant-name">Editing assistant</span><svg viewBox="0 0 12 8" aria-hidden="true"><path d="m1.5 1.5 4.500 4.500 4.500-4.500"/></svg></button>
+    <button class="icon" id="recent" aria-label="Recent edits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900M4 4v4h4M12 8v4.500l3 1.800"/></svg></button>
+    <div class="menu" id="menu" role="menu" hidden></div>
+  </header>
+
+  <main id="scroll" tabindex="-1">
+    <section class="empty" id="empty">
+      <span class="badge"><svg class="mark" aria-hidden="true"><use href="#scissors"/></svg></span>
+      <h1>What are we editing?</h1>
+    </section>
+    <ol class="chat" id="chat" aria-live="polite"></ol>
+  </main>
+
+  <form class="composer" id="composer">
+    <div class="tray" id="tray" hidden></div>
+    <p class="hint" id="hint" role="status" hidden></p>
+    <div class="row">
+      <button type="button" class="icon ring" id="add" aria-label="Add photos or videos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <textarea id="text" rows="1" placeholder="Describe your edit" aria-label="Describe your edit" enterkeyhint="send"></textarea>
+      <button class="icon solid" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </div>
+    <input type="file" id="files" accept="video/*,image/*" multiple hidden>
+    <input type="file" id="swap" accept="video/*,image/*" hidden>
+  </form>
+</div>
+
+<dialog id="recents" aria-labelledby="recents-title">
+  <div class="sheet-head"><h2 id="recents-title" tabindex="-1" autofocus>Recent edits</h2><button class="pill" id="new">New edit</button><button class="icon" id="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <ul id="list"></ul>
+</dialog>
+
+<dialog id="pair" aria-labelledby="pair-title">
+  <form id="pair-form">
+    <svg class="mark" aria-hidden="true"><use href="#scissors"/></svg>
+    <h2 id="pair-title">Connect to your Mac</h2>
+    <p>Enter the pairing code shown where Clippy is running.</p>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" aria-label="Pairing code">
+    <p class="error" id="pair-error" role="alert"></p>
+    <button class="wide">Connect</button>
+  </form>
+</dialog>
+
+<div class="intro" id="intro" aria-hidden="true"><div class="snip"><svg class="mark blade a" viewBox="230 280 800 720"><path d="M524 580 952 820"/><circle cx="408" cy="463" r="132"/></svg><svg class="mark blade b" viewBox="230 280 800 720"><path d="M524 692 952 462"/><circle cx="408" cy="817" r="132"/><circle class="pin" cx="627" cy="636" r="35"/></svg></div></div>
+</body>
+</html>
