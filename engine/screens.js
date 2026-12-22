@@ -1,0 +1,116 @@
+// The screens that seem to float in front of the person: weather, inbox, browser, game, editor.
+// Each one draws itself at 0,0 in its own size. `s.t` is seconds since it opened. Everything on them is made up unless it is passed in.
+import { createCanvas } from '@napi-rs/canvas';
+import './draw.js'; // registers the fonts
+
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)); const mix = (a, b, k) => a + (b - a) * k;
+export const ss = (a, b, v) => { const t = cl((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+export const back = (v) => { v = cl(v); const c = 1.5; return 1 + (c + 1) * (v - 1) ** 3 + c * (v - 1) ** 2; };
+const box = (o, x, y, w, h, r) => { o.beginPath(); o.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); };
+const font = (o, weight, px, family = 'Clippy Sans') => { o.font = `${weight} ${px}px "${family}", "Apple Color Emoji", "Helvetica Neue", Arial, sans-serif`; };
+const text = (o, t, x, y, weight, px, color = '#fff', align = 'left', family) => { font(o, weight, px, family); o.textAlign = align; o.textBaseline = 'alphabetic'; o.fillStyle = color; o.fillText(t, x, y); };
+const fade = (o, a, f) => { if (a <= 0.004) return; o.save(); o.globalAlpha *= cl(a); f(); o.restore(); };
+const DIM = 'rgba(255,255,255,.66)';
+
+/** Sizes in pixels of a 1080 wide video, and the light each one throws on the room. */
+export const SCREENS = {
+  weather: { w: 800, h: 580, glow: '255,190,90' }, week: { w: 800, h: 650, glow: '120,180,255' }, inbox: { w: 820, h: 690, glow: '150,180,255' }, home: { w: 800, h: 210, glow: '255,255,255' },
+  browser: { w: 860, h: 690, glow: '170,200,255' }, game: { w: 960, h: 612, glow: '255,130,190' }, editor: { w: 880, h: 800, glow: '255,255,255' },
+};
+
+/** Dark frosted glass. `room` is a small blurred copy of the picture behind it, already placed for this screen. */
+export function glass(o, w, h, r = 46, room = null, dark = 0.76) {
+  o.save(); o.shadowColor = 'rgba(0,0,0,.42)'; o.shadowBlur = 60; o.shadowOffsetY = 26; o.fillStyle = 'rgba(10,11,16,.9)'; box(o, 0, 0, w, h, r); o.fill(); o.restore();
+  o.save(); box(o, 0, 0, w, h, r); o.clip(); if (room) room(); o.fillStyle = `rgba(12,13,20,${dark})`; o.fillRect(0, 0, w, h);
+  const g = o.createLinearGradient(0, 0, w * 0.5, h); g.addColorStop(0, 'rgba(255,255,255,.20)'); g.addColorStop(0.32, 'rgba(255,255,255,.03)'); g.addColorStop(1, 'rgba(255,255,255,.07)'); o.fillStyle = g; o.fillRect(0, 0, w, h); o.restore();
+  const e = o.createLinearGradient(0, 0, w, h); e.addColorStop(0, 'rgba(255,255,255,.75)'); e.addColorStop(0.5, 'rgba(255,255,255,.18)'); e.addColorStop(1, 'rgba(255,255,255,.5)'); o.strokeStyle = e; o.lineWidth = 2.5; box(o, 1.2, 1.2, w - 2.4, h - 2.4, r - 1); o.stroke();
+}
+
+function sky(o, kind, x, y, r, t) {
+  o.save(); o.translate(x, y);
+  if (kind === 'sun' || kind === 'partly') { const a = kind === 'partly' ? [r * 0.25, -r * 0.25, r * 0.8] : [0, 0, r]; o.save(); o.translate(a[0], a[1]); o.shadowColor = 'rgba(255,190,60,.9)'; o.shadowBlur = r * 0.7; const g = o.createRadialGradient(-a[2] * 0.2, -a[2] * 0.2, 1, 0, 0, a[2] * 0.62); g.addColorStop(0, '#fff3b8'); g.addColorStop(1, '#ffb52e'); o.fillStyle = g; o.beginPath(); o.arc(0, 0, a[2] * 0.58, 0, 7); o.fill(); o.shadowBlur = 0; o.strokeStyle = '#ffc94d'; o.lineWidth = a[2] * 0.09; o.lineCap = 'round'; for (let k = 0; k < 8; k++) { const q = k * Math.PI / 4 + t * 0.35, l = 0.94 + 0.06 * Math.sin(t * 3 + k); o.beginPath(); o.moveTo(Math.cos(q) * a[2] * 0.76, Math.sin(q) * a[2] * 0.76); o.lineTo(Math.cos(q) * a[2] * l, Math.sin(q) * a[2] * l); o.stroke(); } o.restore(); }
+  if (kind === 'moon') { o.fillStyle = '#e8ecff'; o.beginPath(); o.arc(0, 0, r * 0.62, Math.PI * 0.22, Math.PI * 1.35); o.bezierCurveTo(-r * 0.05, -r * 0.1, r * 0.1, r * 0.25, Math.cos(Math.PI * 0.22) * r * 0.62, Math.sin(Math.PI * 0.22) * r * 0.62); o.fill(); }
+  if (['cloud', 'partly', 'rain', 'storm'].includes(kind)) { const d = Math.sin(t * 0.9) * r * 0.06, Y = kind === 'partly' ? r * 0.22 : -r * 0.05; o.fillStyle = kind === 'storm' ? '#aab3c8' : '#f3f6ff'; o.beginPath(); o.arc(-r * 0.4 + d, Y + r * 0.1, r * 0.3, 0, 7); o.arc(d, Y - r * 0.12, r * 0.42, 0, 7); o.arc(r * 0.42 + d, Y + r * 0.08, r * 0.32, 0, 7); o.fill(); box(o, -r * 0.7 + d, Y + r * 0.04, r * 1.44, r * 0.37, r * 0.18); o.fill(); }
+  if (kind === 'rain' || kind === 'storm') { o.strokeStyle = '#6fb6ff'; o.lineWidth = r * 0.09; o.lineCap = 'round'; for (let k = 0; k < 3; k++) { const q = (t * 1.5 + k * 0.33) % 1, X = (k - 1) * r * 0.42; o.globalAlpha = 1 - q; o.beginPath(); o.moveTo(X, r * (0.5 + q * 0.4)); o.lineTo(X - r * 0.08, r * (0.68 + q * 0.4)); o.stroke(); } }
+  o.restore();
+}
+const deg = (v) => `${v}°`;
+export const WEATHER = { now: 29, word: 'Sunny', high: 31, low: 23, icon: 'sun', hours: [['Now', 'sun', 29], ['6 PM', 'sun', 28], ['7 PM', 'partly', 27], ['8 PM', 'moon', 26], ['9 PM', 'moon', 25], ['10 PM', 'moon', 24]], days: [['Tue', 'sun', 23, 31], ['Wed', 'sun', 23, 32], ['Thu', 'partly', 22, 30], ['Fri', 'rain', 21, 27], ['Sat', 'storm', 20, 25], ['Sun', 'partly', 21, 28], ['Mon', 'sun', 22, 31]] };
+export function weather(o, { t, data = WEATHER }) {
+  const { w, h } = SCREENS.weather; text(o, 'Today', 52, 84, 650, 40, DIM); const n = Math.round(data.now * ss(0.1, 0.75, t)); text(o, deg(n), 42, 272, 720, 200); text(o, data.word, 52, 338, 650, 44); text(o, `High ${deg(data.high)}   Low ${deg(data.low)}`, w - 52, 338, 550, 34, DIM, 'right'); sky(o, data.icon, w - 190, 176, 118 * back((t - 0.12) / 0.5), t);
+  o.fillStyle = 'rgba(255,255,255,.16)'; o.fillRect(52, 374, w - 104, 2); data.hours.forEach(([a, k, v], i) => fade(o, ss(0.3 + i * 0.07, 0.55 + i * 0.07, t), () => { const x = 104 + i * ((w - 208) / 5), y = 20 * (1 - ss(0.3 + i * 0.07, 0.6 + i * 0.07, t)); text(o, a, x, 422 + y, 600, 28, DIM, 'center'); sky(o, k, x, 470 + y, 28, t); text(o, deg(v), x, 540 + y, 680, 36, '#fff', 'center'); }));
+}
+export function week(o, { t, data = WEATHER }) {
+  const { w } = SCREENS.week; text(o, 'This week', 52, 86, 720, 48); const lo = Math.min(...data.days.map((d) => d[2])), hi = Math.max(...data.days.map((d) => d[3]));
+  data.days.forEach(([a, k, l, m], i) => fade(o, ss(0.08 + i * 0.06, 0.3 + i * 0.06, t), () => { const y = 160 + i * 72; text(o, i ? a : 'Today', 52, y + 12, 660, 36); sky(o, k, 250, y, 27, t + i); text(o, deg(l), 370, y + 12, 580, 34, DIM, 'right'); const X = 400, L = 260, g = ss(0.2 + i * 0.06, 0.7 + i * 0.06, t); o.fillStyle = 'rgba(255,255,255,.14)'; box(o, X, y - 6, L, 12, 6); o.fill(); const a0 = X + L * (l - lo) / (hi - lo), a1 = X + L * (m - lo) / (hi - lo); const c = o.createLinearGradient(X, 0, X + L, 0); c.addColorStop(0, '#5cc8ff'); c.addColorStop(0.55, '#ffd35c'); c.addColorStop(1, '#ff8a3c'); o.fillStyle = c; box(o, a0, y - 6, Math.max(12, (a1 - a0) * g), 12, 6); o.fill(); text(o, deg(m), w - 52, y + 12, 700, 36, '#fff', 'right'); }));
+}
+
+export const MAIL = [
+  { from: 'Marina, brand deals', about: 'Can you film on Thursday?', at: '5:12 PM', color: '#ff5d73', reply: true }, { from: 'Sneaker Drop Weekly', about: '12 pairs you missed', at: '4:40 PM', color: '#5a8dff' },
+  { from: 'Lucas, video editor', about: 'Which thumbnail do you like?', at: '3:58 PM', color: '#2fc78a', reply: true }, { from: 'Parking receipt', about: 'Thanks for your visit', at: '1:20 PM', color: '#a77bff' }, { from: 'Gym', about: 'We miss you. Seriously.', at: '9:03 AM', color: '#ff9d3c' },
+];
+/** `s.sort` goes from 0 to 1 while only the ones to answer stay. */
+export function inbox(o, { t, sort = 0, mail = MAIL }) {
+  const { w, h } = SCREENS.inbox; const need = mail.filter((m) => m.reply).length; fade(o, 1 - sort * 2, () => { text(o, 'Inbox', 52, 90, 730, 52); text(o, `${mail.length} new`, w - 52, 86, 600, 34, DIM, 'right'); }); fade(o, sort * 2 - 1, () => text(o, `${need} need a reply`, 52, 90, 730, 52));
+  let k = 0; mail.forEach((m, i) => { const to = m.reply ? k++ : i; const y = mix(128 + i * 108, m.reply ? 134 + to * 262 : 128 + i * 108, sort); const H = mix(98, m.reply ? 240 : 98, sort); const inn = ss(0.1 + i * 0.07, 0.4 + i * 0.07, t);
+    fade(o, inn * (m.reply ? 1 : 1 - sort * 1.7), () => { o.translate((m.reply ? 0 : 90 * sort) + 50 * (1 - inn), 0); o.fillStyle = `rgba(255,255,255,${m.reply ? 0.08 + 0.07 * sort : 0.08})`; box(o, 30, y, w - 60, H, 28); o.fill(); o.fillStyle = m.color; o.beginPath(); o.arc(86, y + 49, 31, 0, 7); o.fill(); text(o, m.from[0], 86, y + 61, 760, 34, '#fff', 'center'); text(o, m.from, 138, y + 43, 700, 33); text(o, m.at, w - 56, y + 42, 550, 26, DIM, 'right'); text(o, m.about, 138, y + 81, 520, 29, 'rgba(255,255,255,.8)');
+      if (m.reply) fade(o, ss(0.55, 1, sort), () => { const p = 1; o.fillStyle = '#fff'; box(o, 138, y + 134, 190 * p, 70, 35); o.fill(); text(o, 'Reply', 233, y + 181, 720, 33, '#111', 'center'); o.strokeStyle = 'rgba(255,255,255,.5)'; o.lineWidth = 2.5; box(o, 348, y + 134, 210, 70, 35); o.stroke(); text(o, 'Later', 453, y + 181, 650, 33, '#fff', 'center'); }); }); });
+}
+
+const APPS = [['#3aa0ff', '#7fd0ff', 'weather'], ['#ff5d73', '#ff9a7a', 'mail'], ['#f5f7fb', '#cfd8ea', 'web'], ['#7a4dff', '#ff62c0', 'game'], ['#111114', '#33343c', 'clippy']];
+function icon(o, kind, x, y, r, t) {
+  o.save(); o.translate(x, y); o.lineCap = o.lineJoin = 'round'; o.lineWidth = r * 0.12; o.strokeStyle = o.fillStyle = '#fff';
+  if (kind === 'weather') sky(o, 'partly', 0, 0, r * 0.62, t); if (kind === 'mail') { box(o, -r * 0.5, -r * 0.36, r, r * 0.72, r * 0.12); o.stroke(); o.beginPath(); o.moveTo(-r * 0.46, -r * 0.28); o.lineTo(0, r * 0.08); o.lineTo(r * 0.46, -r * 0.28); o.stroke(); }
+  if (kind === 'web') { o.strokeStyle = '#1b6cff'; o.beginPath(); o.arc(0, 0, r * 0.5, 0, 7); o.stroke(); o.beginPath(); o.ellipse(0, 0, r * 0.2, r * 0.5, 0, 0, 7); o.stroke(); o.beginPath(); o.moveTo(-r * 0.5, 0); o.lineTo(r * 0.5, 0); o.stroke(); }
+  if (kind === 'game') { box(o, -r * 0.55, -r * 0.3, r * 1.1, r * 0.62, r * 0.3); o.stroke(); o.beginPath(); o.moveTo(-r * 0.36, 0); o.lineTo(-r * 0.12, 0); o.moveTo(-r * 0.24, -r * 0.12); o.lineTo(-r * 0.24, r * 0.12); o.stroke(); o.beginPath(); o.arc(r * 0.16, r * 0.07, r * 0.07, 0, 7); o.arc(r * 0.34, -r * 0.07, r * 0.07, 0, 7); o.fill(); }
+  if (kind === 'clippy') { o.beginPath(); o.arc(0, 0, r * 0.4, 0, 7); o.fill(); o.fillStyle = '#111'; o.beginPath(); o.moveTo(-r * 0.1, -r * 0.18); o.lineTo(r * 0.2, 0); o.lineTo(-r * 0.1, r * 0.18); o.fill(); } o.restore();
+}
+/** `s.press` is the app being opened, `s.down` how far it is pressed. */
+export function home(o, { t, press = -1, down = 0 }) { const { w, h } = SCREENS.home; APPS.forEach(([a, b, k], i) => { const v = back((t - 0.12 - i * 0.05) / 0.4) * (i === press ? 1 + 0.16 * down : 1); if (v <= 0) return; const x = 104 + i * ((w - 208) / 4), y = h / 2; o.save(); o.translate(x, y); o.scale(v, v); if (i === press && down) { o.shadowColor = '#fff'; o.shadowBlur = 50 * down; } const g = o.createLinearGradient(-60, -60, 60, 60); g.addColorStop(0, a); g.addColorStop(1, b); o.fillStyle = g; box(o, -60, -60, 120, 120, 34); o.fill(); o.shadowBlur = 0; icon(o, k, 0, 0, 58, t); o.restore(); }); }
+
+/** `s.query` is typed over time, then `s.page` brings the games, and `s.pick` presses the first one. */
+export function browser(o, { t, query = 'play a game', typed = 0, page = 0, pick = 0 }) {
+  const { w, h } = SCREENS.browser; ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { o.fillStyle = c; o.beginPath(); o.arc(52 + i * 34, 62, 11, 0, 7); o.fill(); }); o.fillStyle = 'rgba(255,255,255,.14)'; box(o, 168, 28, w - 208, 68, 34); o.fill(); const q = query.slice(0, Math.round(query.length * cl(typed))); text(o, q || 'Search', 204, 74, 600, 35, q ? '#fff' : 'rgba(255,255,255,.45)'); if (typed < 1 && (t * 2 % 1) < 0.6) { font(o, 600, 35); o.fillStyle = '#fff'; o.fillRect(206 + (q ? o.measureText(q).width : 0), 45, 3, 36); }
+  o.fillStyle = 'rgba(255,255,255,.13)'; o.fillRect(0, 122, w, 2); if (page && page < 0.98) { o.fillStyle = '#5aa8ff'; o.fillRect(0, 121, w * page, 5); }
+  fade(o, 1 - page * 2, () => { text(o, 'Where to?', w / 2, 400, 720, 62, 'rgba(255,255,255,.9)', 'center'); });
+  const tiles = [['Hikari Run', '#ff4f8b', '#ff9d3c'], ['Orbit', '#2a3cff', '#2fd0ff'], ['Tiny Farm', '#29b36b', '#c8e04a'], ['Drift City', '#30323d', '#8b8fa3']];
+  tiles.forEach(([name, a, b], i) => fade(o, ss(0.45 + i * 0.08, 0.7 + i * 0.08, page), () => { const W = (w - 116) / 2, H = 246, x = 40 + (i % 2) * (W + 36), y = 160 + Math.floor(i / 2) * (H + 18); o.translate(x + W / 2, y + H / 2); const v = i ? 1 : 1 + 0.06 * pick; o.scale(v, v); o.translate(-W / 2, -H / 2); const g = o.createLinearGradient(0, 0, W, H); g.addColorStop(0, a); g.addColorStop(1, b); o.fillStyle = g; if (!i && pick) { o.shadowColor = '#fff'; o.shadowBlur = 46 * pick; } box(o, 0, 0, W, H, 30); o.fill(); o.shadowBlur = 0; o.save(); box(o, 0, 0, W, H, 30); o.clip(); o.globalAlpha *= 0.9;
+    if (i === 0) { o.fillStyle = '#ffe28a'; o.beginPath(); o.arc(W * 0.76, 92, 46, 0, 7); o.fill(); o.fillStyle = 'rgba(60,10,60,.55)'; for (let k = 0; k < 9; k++) o.fillRect(k * 46, 150 - (k * 37 % 60), 38, 200); } if (i === 1) { o.strokeStyle = 'rgba(255,255,255,.7)'; o.lineWidth = 5; o.beginPath(); o.ellipse(W * 0.6, 100, 104, 32, -0.4, 0, 7); o.stroke(); o.fillStyle = '#fff'; o.beginPath(); o.arc(W * 0.6, 100, 40, 0, 7); o.fill(); } if (i === 2) { o.fillStyle = 'rgba(255,255,255,.55)'; for (let k = 0; k < 6; k++) { o.beginPath(); o.arc(60 + k * 56, 118 - (k % 2) * 30, 18, 0, 7); o.fill(); } } if (i === 3) { o.strokeStyle = '#ffd21f'; o.lineWidth = 12; o.beginPath(); o.moveTo(W * 0.3, H); o.bezierCurveTo(W * 0.3, 90, W * 0.75, 150, W * 0.8, 30); o.stroke(); } o.restore(); text(o, name, 28, H - 32, 780, 38); }));
+}
+
+const G = [320, 180]; const low = createCanvas(...G); const X = low.getContext('2d'); const LEAP = 0.62;
+/** A small runner made for Clippy. `s.jumps` are the seconds it jumps at: taxis are placed so that every jump clears one. */
+export function gameState(t, jumps) { const j = jumps.findLast((v) => v <= t); const q = j === undefined ? 2 : (t - j) / LEAP; const hearts = jumps.filter((v) => v + LEAP / 2 < t).length; return { up: q < 1 ? 4 * q * (1 - q) : 0, air: q < 1, score: jumps.filter((v) => v + LEAP * 0.8 < t).length * 100 + hearts * 50 + Math.floor(Math.max(0, t) * 10) }; }
+export function game(o, { t, jumps = [], start = 1.1 }) {
+  const { w, h } = SCREENS.game; const [W, H] = G; const S = 118, run = Math.max(0, t), ground = 150; X.imageSmoothingEnabled = false; const R = (c, x, y, a, b) => { X.fillStyle = c; X.fillRect(Math.round(x), Math.round(y), a, b); };
+  ['#2b1055', '#4a1a75', '#7a2a86', '#b03d86', '#e2607c', '#ff8f6b', '#ffb869'].forEach((c, i) => R(c, 0, i * 20, W, 21)); X.fillStyle = '#ffe28a'; X.beginPath(); X.arc(226, 96, 27, 0, 7); X.fill(); for (let k = 0; k < 4; k++) R('#ffb869', 196, 98 + k * 7, 62, 1 + (k >> 1));
+  X.fillStyle = '#5b2370'; for (let k = -1; k < 5; k++) { const x = k * 110 - (run * 9) % 110; X.beginPath(); X.moveTo(x, 142); X.quadraticCurveTo(x + 24, 66 + (k & 1) * 18, x + 48, 88); X.quadraticCurveTo(x + 76, 104, x + 120, 142); X.fill(); }
+  const far = run * 30; for (let k = Math.floor(far / 27) - 1; k < far / 27 + 13; k++) { const hh = 26 + ((k * 7919) % 5 + 5) % 5 * 10; const x = k * 27 - far; R('#35174f', x, 142 - hh, 24, hh); for (let a = 0; a < hh - 8; a += 8) for (let b = 0; b < 3; b++) if (((k * 31 + a * 7 + b * 13) % 5 + 5) % 5 < 2) R('#ffd97a', x + 4 + b * 7, 146 - hh + a, 3, 3); }
+  const near = run * 64; for (let k = Math.floor(near / 84) - 1; k < near / 84 + 5; k++) { const x = k * 84 - near + 20; for (let a = 0; a < 9; a++) R('#241033', x + a * 0.6, 142 - a * 5, 4, 6); for (const [dx, dy] of [[-14, 3], [-10, -2], [-5, -5], [2, -6], [9, -4], [15, 1], [18, 5]]) R('#1f7a55', x + 5 + dx, 98 + dy, 8, 3); }
+  R('#2a2433', 0, 142, W, 38); R('#4a4256', 0, 142, W, 3); for (let k = 0; k < 12; k++) R('#ffd21f', k * 34 - (run * S) % 34, 163, 17, 3);
+  const HX = 74; for (const j of jumps) { const x = HX + (j + LEAP / 2 - t) * S; if (x > -60 && x < W + 40) { const c = '#ffd21f'; R(c, x - 14, ground - 9, 40, 9); R(c, x - 5, ground - 16, 22, 8); R('#243', x - 2, ground - 14, 7, 5); R('#243', x + 8, ground - 14, 7, 5); R('#111', x + 1, ground - 20, 11, 4); for (let k = 0; k < 5; k++) R('#111', x - 12 + k * 8, ground - 7, 4, 2); R('#111', x - 9, ground - 3, 8, 6); R('#111', x + 13, ground - 3, 8, 6); R('#999', x - 7, ground - 1, 4, 2); R('#999', x + 15, ground - 1, 4, 2); if (t < j + LEAP / 2) { const y = 66 + Math.round(Math.sin(t * 7) * 2); for (const [a, b, n] of [[-5, 0, 4], [2, 0, 4], [-6, 2, 13], [-5, 5, 11], [-3, 8, 7], [-1, 11, 3]]) R('#ff3b5c', x + 6 + a, y + b, n, 3); } } }
+  const g = gameState(t, jumps); const y = ground - 27 - Math.round(g.up * 48); const f = Math.floor(run * 11) % 4; const legs = g.air ? [[2, 21, 5, 4], [10, 20, 6, 4]] : [[[3, 21, 4, 6], [9, 21, 4, 5]], [[1, 21, 5, 5], [11, 21, 4, 4]], [[5, 21, 4, 6], [7, 21, 4, 6]], [[2, 21, 4, 4], [10, 21, 5, 5]]][f]; const P = HX - 6;
+  for (const l of legs) R('#1a1d2b', P + l[0], y + l[1], l[2], l[3]); R('#e01224', P + 2, y + 10, 13, 12); R('#a50b19', P + 2, y + 10, 4, 12); R('#fff', P + 7, y + 14, 6, 2); R('#e6a878', P + 3, y + 2, 11, 8); R('#1b1210', P + 2, y - 1, 13, 4); R('#1b1210', P + 1, y + 1, 4, 6); R('#111', P + 7, y + 4, 9, 4); R('#7ff3ff', P + 9, y + 5, 2, 2); R('#7ff3ff', P + 13, y + 5, 2, 2); R('#e01224', P + (g.air ? 14 : 12), y + (g.air ? 8 : 13), 4, 5);
+  o.save(); box(o, 14, 14, w - 28, h - 28, 34); o.clip(); o.imageSmoothingEnabled = false; const k = Math.max((w - 28) / W, (h - 28) / H); o.drawImage(low, 14 + (w - 28 - W * k) / 2, 14 + (h - 28 - H * k) / 2, W * k, H * k); o.imageSmoothingEnabled = true; const L = o.createLinearGradient(0, 14, 0, h); L.addColorStop(0, 'rgba(255,255,255,.14)'); L.addColorStop(0.25, 'rgba(255,255,255,0)'); o.fillStyle = L; o.fillRect(14, 14, w - 28, h - 28);
+  text(o, 'SCORE', 52, 72, 800, 26, 'rgba(255,255,255,.8)', 'left', 'Clippy Mono'); text(o, String(g.score).padStart(5, '0'), 52, 116, 800, 44, '#fff', 'left', 'Clippy Mono'); text(o, '♥♥♥', w - 52, 100, 800, 44, '#ff3b5c', 'right');
+  const go = 1 - ss(start, start + 0.3, t); fade(o, go, () => { o.fillStyle = 'rgba(20,5,40,.45)'; o.fillRect(0, 0, w, h); const v = back(t / 0.45); o.translate(w / 2, h / 2); o.scale(v, v); font(o, 400, 128, 'Clippy Impact'); o.textAlign = 'center'; o.lineJoin = 'round'; o.lineWidth = 22; o.strokeStyle = '#2b1055'; o.strokeText('HIKARI RUN', 0, 30); o.fillStyle = '#ffd21f'; o.fillText('HIKARI RUN', 0, 30); }); o.restore();
+}
+
+/** The badge: a red slab and a black one. */
+export function badge(o, x, y, size, first = 'WATCH', rest = 'HIKARI', color = '#e01224') { font(o, 400, size, 'Clippy Impact'); const a = o.measureText(first).width + size * 0.6, b = o.measureText(rest).width + size * 0.6, h = size * 1.32, s = size * 0.2; const slab = (X0, W0, c, t) => { o.fillStyle = c; o.beginPath(); o.moveTo(X0 + s, y - h / 2); o.lineTo(X0 + W0 + s, y - h / 2); o.lineTo(X0 + W0 - s * 0, y + h / 2); o.lineTo(X0, y + h / 2); o.fill(); o.save(); o.translate(X0 + W0 / 2 + s / 2, y); o.transform(1, 0, -0.12, 1, 0, 0); o.fillStyle = '#fff'; o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(t, 0, size * 0.04); o.restore(); }; const x0 = x - (a + b + s) / 2; slab(x0, a, color, first); slab(x0 + a, b, '#0c0c0e', rest); }
+/** `s.shot` draws the video being edited, `s.done` from 0 to 4 counts finished steps, `s.at` is the playhead, `s.end` drops the last block in. */
+export function editor(o, { t, shot, thumbs, steps = ['Pauses cut', 'Captions added', 'Sound leveled', 'Title added'], done = 0, at = 0, end = 0, title = 'Your latest post', state = 'Editing' }) {
+  const { w, h } = SCREENS.editor; o.fillStyle = '#fff'; o.beginPath(); o.arc(68, 68, 26, 0, 7); o.fill(); o.fillStyle = '#111'; o.beginPath(); o.moveTo(61, 55); o.lineTo(81, 68); o.lineTo(61, 81); o.fill(); text(o, 'Clippy', 110, 84, 760, 46); text(o, state, w - 48, 82, 620, 32, DIM, 'right');
+  const pw = 270, ph = 480, px = 48, py = 122; o.save(); box(o, px, py, pw, ph, 28); o.clip(); o.fillStyle = '#000'; o.fillRect(px, py, pw, ph); if (end > 0.5 && at > 0.9) { badge(o, px + pw / 2 - 3, py + ph / 2, 38 * back((end - 0.5) * 2)); } else shot?.(px, py, pw, ph); o.restore(); o.strokeStyle = 'rgba(255,255,255,.4)'; o.lineWidth = 2; box(o, px, py, pw, ph, 28); o.stroke();
+  text(o, title, 358, 168, 680, 38); steps.forEach((s, i) => { const y = 240 + i * 74, k = cl(done - i), now = done > i - 0.001 && k < 1; fade(o, 0.4 + 0.6 * (k ? 1 : 0), () => { if (k >= 1) { o.fillStyle = '#fff'; o.beginPath(); o.arc(380, y - 11, 21, 0, 7); o.fill(); o.strokeStyle = '#111'; o.lineWidth = 5; o.lineCap = o.lineJoin = 'round'; o.beginPath(); o.moveTo(371, y - 11); o.lineTo(378, y - 3); o.lineTo(390, y - 19); o.stroke(); } else { o.strokeStyle = 'rgba(255,255,255,.5)'; o.lineWidth = 4; o.beginPath(); o.arc(380, y - 11, 19, 0, 7); o.stroke(); if (now && k > 0) { o.strokeStyle = '#fff'; o.beginPath(); o.arc(380, y - 11, 19, t * 7, t * 7 + 2); o.stroke(); } } text(o, s, 420, y, 600, 33); }); });
+  fade(o, end * 2, () => { const v = back(end * 1.4); o.translate(600, 560); o.scale(v, v); badge(o, 0, 0, 50); });
+  const X0 = 48, Y0 = 640, W0 = w - 96, H0 = 104, E = 128 * ss(0.3, 1, end), V = W0 - (E ? E + 8 : 0); o.save(); box(o, X0, Y0, V, H0, 18); o.clip(); o.fillStyle = '#222'; o.fillRect(X0, Y0, V, H0); const N = 12; for (let i = 0; i < N; i++) thumbs?.(i / N, X0 + i * V / N, Y0, V / N + 1, H0); o.restore(); if (E) { o.fillStyle = '#e01224'; box(o, X0 + V + 8, Y0, E, H0, 18); o.fill(); if (E > 100) badge(o, X0 + V + 8 + E / 2, Y0 + H0 / 2, 17, "WATCH", "HIKARI", "#a50b19"); }
+  const c = X0 + W0 * cl(at); o.fillStyle = '#fff'; box(o, c - 4, Y0 - 16, 8, H0 + 32, 4); o.fill(); o.beginPath(); o.arc(c, Y0 - 16, 13, 0, 7); o.fill();
+}
+
+/** The controller nobody is holding: an outline that goes faint and flickers. `k` how visible, `gone` how invisible it has become. */
+export function pad(o, x, y, t, k, gone) {
+  if (k <= 0) return; o.save(); o.translate(x, y); o.globalAlpha = k * mix(0.95, 0.42 + 0.16 * Math.sin(t * 23) * Math.sin(t * 7), gone); o.shadowColor = '#7fd8ff'; o.shadowBlur = 26; o.strokeStyle = '#eafaff'; o.lineWidth = 5; o.lineJoin = o.lineCap = 'round'; o.setLineDash(gone > 0.5 ? [16, 14] : []); o.lineDashOffset = -t * 40; o.beginPath(); o.moveTo(-190, -96); o.bezierCurveTo(-110, -120, 110, -120, 190, -96); o.bezierCurveTo(268, -70, 300, 90, 262, 150); o.bezierCurveTo(226, 196, 170, 110, 130, 80); o.lineTo(-130, 80); o.bezierCurveTo(-170, 110, -226, 196, -262, 150); o.bezierCurveTo(-300, 90, -268, -70, -190, -96); o.closePath(); o.fillStyle = `rgba(120,200,255,${mix(0.18, 0.05, gone)})`; o.fill(); o.stroke(); o.setLineDash([]); o.lineWidth = 4;
+  o.beginPath(); o.arc(-92, 26, 32, 0, 7); o.stroke(); o.beginPath(); o.arc(92, 26, 32, 0, 7); o.stroke(); for (const [a, b] of [[176, -62], [206, -32], [146, -32], [176, -2]]) { o.beginPath(); o.arc(a, b, 13, 0, 7); o.stroke(); } o.beginPath(); o.moveTo(-206, -32); o.lineTo(-146, -32); o.moveTo(-176, -62); o.lineTo(-176, -2); o.stroke(); o.restore();
+}
+export const paint = { weather, week, inbox, home, browser, game, editor };

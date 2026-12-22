@@ -2,6 +2,7 @@
 import { createCanvas } from '@napi-rs/canvas';
 import './draw.js'; // registers the fonts
 import { CAR_ACTIONS } from './car.js';
+import { SCREEN_ACTIONS } from './room.js';
 
 const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)); const ease = (v) => 1 - (1 - cl(v)) ** 3; const back = (v) => { v = cl(v); const c = 1.9; return 1 + (c + 1) * (v - 1) ** 3 + c * (v - 1) ** 2; };
 const ss = (a, b, v) => { const t = cl((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -16,7 +17,7 @@ export function sessions(list, fps, frames) {
 /** Sounds that belong to the bar and the changes. */
 export function commandSounds(list, fps, frames) {
   const out = []; for (const s of sessions(list, fps, frames)) { out.push({ name: 'bar_open', at: s.from, volume: 0.9 }); if (s.end < frames - 4) out.push({ name: 'bar_close', at: Math.max(0, s.end - 8), volume: 0.8 }); }
-  for (const c of list) if (c.done !== null) { out.push({ name: 'bar_done', at: c.done, volume: 0.9 }); if (['paint', 'taxi', 'original'].includes(c.action)) out.push({ name: 'sweep', at: Math.max(0, c.done - 1), volume: 0.8 }); if (c.action === 'taxi') out.push({ name: 'car_horn', at: Math.min(frames - 1, c.done + Math.round(0.33 * fps)), volume: 0.8 }); } return out;
+  for (const c of list) if (c.done !== null && !SCREEN_ACTIONS.includes(c.action)) { out.push({ name: 'bar_done', at: c.done, volume: 0.9 }); if (['paint', 'taxi', 'original'].includes(c.action)) out.push({ name: 'sweep', at: Math.max(0, c.done - 1), volume: 0.8 }); if (c.action === 'taxi') out.push({ name: 'car_horn', at: Math.min(frames - 1, c.done + Math.round(0.33 * fps)), volume: 0.8 }); } return out;
 }
 /** What the car in one video looks like at an output frame. null when nothing about it has changed yet. */
 export function carState(list, media, n, fps) {
@@ -58,7 +59,7 @@ export function commandPainter(t, { loud = () => 0 } = {}) {
   /** `scene` may bring the roof point, the fingertip and a drift, all in output pixels. */
   return function paint(o, n, scene = {}) {
     const s = groups.find((g) => n >= g.from && n < g.end); if (s) { const [dx, dy] = scene.drift || [0, 0]; bx.filter = 'blur(3px)'; bx.drawImage(o.canvas, 0, 0, blur.width, blur.height); swatches(o, s, n, dx, dy, scene.roof); bar(o, s, n, dx, dy); if (scene.tip) cursor(o, n, scene.tip); }
-    for (const c of list) if (c.done !== null && c.action !== 'none') { const a = 1 - (n - c.done) / (0.16 * fps); if (n >= c.done && a > 0) { o.fillStyle = `rgba(255,255,255,${a * 0.38})`; o.fillRect(0, 0, W, H); } }
+    for (const c of list) if (c.done !== null && CAR_ACTIONS.includes(c.action)) { const a = 1 - (n - c.done) / (0.16 * fps); if (n >= c.done && a > 0) { o.fillStyle = `rgba(255,255,255,${a * 0.38})`; o.fillRect(0, 0, W, H); } }
   };
 }
 const lighter = (c) => { const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); const lum = 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]; const k = lum < 130 ? 0.3 : 0.1; return `rgb(${v.map((x) => Math.round(x + (255 - x) * k)).join(',')})`; };

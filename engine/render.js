@@ -12,6 +12,7 @@ import { upgrade } from './plan.js';
 import { mix, RATE } from './mix.js';
 import { carState, commandPainter, commandSounds } from './commands.js';
 import { CAR_ACTIONS, followCar } from './car.js';
+import { prepareRoom } from './room.js';
 import { levelsOf } from './transcribe.js';
 import { commentsOffFaces, keepOffFaces, painter, useFont } from './draw.js';
 
@@ -96,7 +97,7 @@ function modern(t) { return { effects: [], texts: [], reactions: [], sounds: [],
 export async function prepareCars(pid, t, media, { mark, onProgress = () => {} } = {}) {
   const cars = new Map(); const notes = []; const ids = [...new Set((t.commands || []).filter((c) => CAR_ACTIONS.includes(c.action) && c.done !== null).map((c) => c.media))];
   for (const id of ids) {
-    const m = media.find((x) => x.id === id); const mine = t.commands.filter((c) => c.media === id && c.action !== 'none' && c.done !== null); const start = Math.min(...t.commands.filter((c) => c.media === id && mine[0].from - c.from < 20 * t.fps).map((c) => c.from)); const stop = Math.max(...mine.map((c) => c.done)) + 8 * t.fps; let lo = Infinity, hi = -1;
+    const m = media.find((x) => x.id === id); const mine = t.commands.filter((c) => c.media === id && CAR_ACTIONS.includes(c.action) && c.done !== null); const start = Math.min(...t.commands.filter((c) => c.media === id && mine[0].from - c.from < 20 * t.fps).map((c) => c.from)); const stop = Math.max(...mine.map((c) => c.done)) + 8 * t.fps; let lo = Infinity, hi = -1;
     for (const s of t.segments) if (s.media === id && s.at + s.len > start && s.at < stop) { lo = Math.min(lo, s.from + Math.max(0, start - s.at) * s.speed); hi = Math.max(hi, Math.min(s.to, s.from + (stop - s.at) * s.speed)); } if (hi < 0) continue;
     const shown = (c) => { const s = t.segments.findLast((x) => x.at <= c.done); return Math.floor(s.from + (c.done - s.at) * s.speed); };
     try { const car = await followCar(pid, m, Math.floor(lo), Math.ceil(hi), { mark, moments: mine.map(shown), onProgress }); const lost = mine.filter((c) => !car.has(shown(c))); if (lost.length === mine.length) throw new ClippyError('car_lost', 'The camera moved too much for Clippy to keep hold of the car.'); for (const c of lost) { notes.push({ done: c.doneText, why: 'The camera moved too much there for Clippy to keep hold of the car.' }); c.action = 'none'; c.done = null; } cars.set(id, car); }
@@ -122,6 +123,8 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
     const mark = assets.find((a) => a.id === edit.graphics.logo)?.file ?? (byId.get(edit.graphics.logo) && store.dir(pid, 'media', byId.get(edit.graphics.logo).file)); const logo = mark ? await picture(mark, 'logo') : null;
 
     const segAt = (n) => t.segments.findLast((s) => s.at <= n); const sourceAt = (n) => { const s = segAt(n); return s.from + (n - s.at) * s.speed; };
+    const room = await prepareRoom(pid, plan.version, t, media, sourceAt, segAt, onCar); if (room) { t.sounds.push(...room.sounds); notes.push(...room.notes); await room.plan(async (id, n) => { const r = new Footage(workVideo(pid, byId.get(id)), byId.get(id), grade); try { return await r.at(n); } finally { r.stop(); } }); }
+    const isTall = (seg) => room?.isTall(seg.media) && seg.fit === 'fill';
     const facesAt = (n) => { const s = segAt(n); const m = byId.get(s.media); const sec = sourceAt(n) / fps; const f = known(s.media).faces.reduce((a, b) => (Math.abs(b.t - sec) < Math.abs((a?.t ?? 1e9) - sec) ? b : a), null); if (!f || Math.abs(f.t - sec) > 0.4) return [];
       const c = camera(t, n, s, sec, aim); const k = Math.max(W / m.width, H / m.height) * c.zoom; const [vw, vh] = [W / k / m.width, H / k / m.height]; const x0 = Math.min(1 - vw, Math.max(0, c.x - vw / 2)), y0 = Math.min(1 - vh, Math.max(0, c.y - vh / 2)); return f.boxes.map(([x, y, w, h]) => [(x - x0) / vw, (y - y0) / vh, w / vw, h / vh]).filter(([x, , w]) => x + w > 0.05 && x < 0.95); };
     if (edit.captions.position === 'auto') keepOffFaces(t, (n) => facesAt(n).filter(([x, , w]) => x + w > 0.12 && x < 0.88)); commentsOffFaces(t, facesAt);
@@ -147,7 +150,7 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
       const cam = camera(t, held ? held.from : n, seg, at / fps, aim); if (seg.steady) { const s = known(seg.media).steady?.[base]; if (s) { cam.zoom *= 1.09; cam.dx -= s[0]; cam.dy -= s[1]; } }
       const layers = t.layers.filter((l) => n >= l.from && n < l.to); const split = layers.find((l) => halves[l.layout]); const region = (side) => [0, side === 'top' ? 0 : H / 2, W, H / 2]; const main = split ? region(halves[split.layout][1]) : [0, 0, W, H];
       if (n === seg.at && seg.transition !== 'none') before.getContext('2d').drawImage(clean, 0, 0);
-      const draw = (picture) => { if (seg.fit === 'blur') { const s = small.getContext('2d'); s.imageSmoothingEnabled = true; cover(s, picture, [0, 0, small.width, small.height]); cc.drawImage(small, ...main); cc.fillStyle = 'rgba(0,0,0,.25)'; cc.fillRect(...main); const k = Math.min(main[2] / picture.width, main[3] / picture.height) * cam.zoom; const [w, h] = [picture.width * k, picture.height * k]; cc.save(); cc.beginPath(); cc.rect(...main); cc.clip(); cc.drawImage(picture, main[0] + (main[2] - w) / 2, main[1] + (main[3] - h) / 2, w, h); cc.restore(); } else cover(cc, picture, main, cam); };
+      const draw = (picture) => { if (seg.fit === 'blur') { const s = small.getContext('2d'); s.imageSmoothingEnabled = true; cover(s, picture, [0, 0, small.width, small.height]); cc.drawImage(small, ...main); cc.fillStyle = 'rgba(0,0,0,.25)'; cc.fillRect(...main); const k = Math.min(main[2] / picture.width, main[3] / picture.height) * cam.zoom; const [w, h] = [picture.width * k, picture.height * k]; cc.save(); cc.beginPath(); cc.rect(...main); cc.clip(); cc.drawImage(picture, main[0] + (main[2] - w) / 2, main[1] + (main[3] - h) / 2, w, h); cc.restore(); } else if (isTall(seg) && !split && cam.zoom === 1) room.tall(cc, picture, seg.media, base); else cover(cc, picture, main, cam); };
       draw(img); const blend = at - base; if (seg.speed < 1 && !held && blend > 0.08) { img = await dressed(await reader.at(base + 1), seg.media, base + 1, n); cc.globalAlpha = blend; draw(img); cc.globalAlpha = 1; }
       for (const l of layers) {
         const m = byId.get(l.media); const p = m.kind === 'photo' ? photos.get(m.id) : await footage(l.media, `layer${t.layers.indexOf(l)}`).at(l.source + n - l.from); const [ax, ay] = m.kind === 'photo' ? [0.5, 0.5] : aim(l.media, (l.source + n - l.from) / fps, 'calm');
@@ -167,10 +170,11 @@ export async function render(pid, plan, media, { onProgress, onCar, markCar, ass
         if (seg.transition === 'zoom') { const z = 1 + q * 0.5; ctx.globalAlpha = 1 - q; ctx.drawImage(before, (W - W * z) / 2, (H - H * z) / 2, W * z, H * z); }
         ctx.globalAlpha = 1; }
       for (const e of t.effects) if ((e.type === 'flash' || e.type === 'paparazzi') && n >= e.from) { const a = (e.type === 'flash' ? e.amount : 1) * (1 - (n - e.from) / (fps * 0.15)); if (a > 0) { ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } }
+      let finger = null; if (room?.has(seg.media) && !split && !layers.some((l) => l.layout === 'full') && seg.fit === 'fill') { const whole = isTall(seg) && cam.zoom === 1; const k = whole ? W / img.width : Math.max(W / img.width, H / img.height) * cam.zoom; const [x, y] = whole ? [0, Math.round(H - img.height * k)] : onScreen(img, cam)([0, 0]); finger = room.draw(ctx, n, img, base, seg.media, { k, x, y, w: img.width, h: img.height }); }
       paint(ctx, n, seg);
       if (t.commands.length) {
         const scene = {}; if (car && !split && seg.fit === 'fill') { const place = onScreen(img, cam); if (car.has(base)) { scene.roof = place(car.at(base, ...car.map.roof)); const home = place(car.at(base, ...car.map.roof)); rest ??= home; scene.drift = [Math.max(-46, Math.min(46, (home[0] - rest[0]) * 0.28)), Math.max(-34, Math.min(34, (home[1] - rest[1]) * 0.22))].map((v) => v * W / 1080); } let x = 0, y = 0, w = 0; for (let i = -3; i <= 3; i++) { const p = car.track.tips[base + i]; if (p) { const g = Math.exp(-i * i / 5); x += p[0] * g; y += p[1] * g; w += g; } } if (w > 1.2) scene.tip = [...place([x / w * img.width, y / w * img.height]), Math.min(1, (w - 1.2) / 2)]; }
-        orders(ctx, n, scene);
+        if (finger) scene.tip = finger; orders(ctx, n, scene);
       }
       if (encoder.exitCode !== null) break;
       if (!encoder.stdin.write(Buffer.from(view.data()))) await Promise.race([new Promise((ok) => encoder.stdin.once('drain', ok)), ended]);

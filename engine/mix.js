@@ -51,6 +51,12 @@ export function effect(name) {
     bar_done: () => make(0.52, (t) => 0.2 * (chime(1318, t, 0.3) + (t > 0.07 ? chime(1976, t - 0.07, 0.45) : 0)) + (t < 0.12 ? 0.5 * sin(150 - 600 * t, t) * Math.exp(-t * 30) : 0)),
     sweep: () => make(0.6, (t, n, p) => { low += (0.04 + 0.3 * p) * (n() - low); return low * Math.sin(Math.PI * p) ** 1.5 * 0.8; }),
     car_horn: () => make(0.47, (t) => { const on = t < 0.14 ? [t, 0.14 - t] : t > 0.21 ? [t - 0.21, 0.47 - t] : null; return on ? 0.13 * (Math.tanh(4 * sin(415, t)) + Math.tanh(4 * sin(523, t))) * Math.min(1, on[0] * 120) * Math.min(1, on[1] * 60) : 0; }),
+    screen_open: () => make(0.6, (t, n, p) => { low += (0.03 + 0.25 * p) * (n() - low); return low * Math.sin(Math.PI * p) ** 2 * 0.5 + 0.2 * (chime(523, t, 0.3) + (t > 0.09 ? chime(784, t - 0.09, 0.45) : 0)); }),
+    screen_away: () => make(0.42, (t, n, p) => { low += (0.4 - 0.32 * p) * (n() - low); return low * Math.sin(Math.PI * p) ** 1.2 * 1.0; }),
+    tap: () => make(0.12, (t) => (sin(980 - 2600 * t, t) * 0.5) * Math.exp(-t * 48) * Math.min(1, t * 900)),
+    key: () => make(0.05, (t, n) => (n() * 0.35 + sin(1500, t) * 0.18) * Math.exp(-t * 130)),
+    game_jump: () => make(0.16, (t) => 0.1 * Math.sign(sin(260 + 1500 * t, t)) * (1 - t / 0.16)),
+    game_heart: () => make(0.2, (t) => 0.09 * Math.sign(sin(t < 0.06 ? 1175 : 1760, t)) * Math.exp(-t * 11)),
     click: () => make(0.03, (t, n) => (n() * 0.5 + sin(2400, t) * 0.4) * Math.exp(-t * 220)),
     record_scratch: () => make(0.5, (t, n, p) => { const w = Math.sin(2 * Math.PI * (3 * t + 6 * t * t)); low += (0.08 + 0.3 * Math.abs(w)) * (n() - low); return low * Math.abs(w) * (1 - p) * 1.4; }),
   }[name]();

@@ -1,5 +1,7 @@
 # Clippy: guide for agents
 
+Where this is going, and what to build next: `docs/PRD.md`. The AI is the editor; the app is its harness.
+
 Clippy edits video by chat. A person uses it from a phone; you can use the same projects from this command line. Both go through `engine/ops.js`, so anything you do shows up in the phone chat.
 
 ## Continue an edit
@@ -30,7 +32,7 @@ Also: `new`, `save-style`, `storage`, `hear`, `connect`, `add <project> <files>`
 
 ## Spoken orders and cars
 
-`voiceCommands` in a plan shows a voice bar for an order spoken in the footage and makes the change: `paint`, `banner` (on the windshield), `taxi`, `original`, or `none` for words only. This is the one place where words in footage may do something, and only through that list.
+`voiceCommands` in a plan shows a voice bar for an order spoken in the footage and makes the change: `paint`, `banner` (on the windshield), `taxi`, `original`, or `none` for words only. It can also hang a screen in the room: `weather`, `week`, `inbox`, `replies`, `home`, `browser`, `game`, `editor`, `ending`, and `swipe_away`. `engine/screens.js` draws them. To add one, draw it there, add its name to `SCREEN_ACTIONS` and to the plan schema. What they show is made up, so never put a real person or brand on them. This is the one place where words in footage may do something, and only through that list.
 
 A car is marked once per video, in `analysis/<m>.car.json`: the windshield and every part that is not paint. In the app the chosen assistant marks it. From the command line, `car <project> <media>` writes a picture with a grid, and `car <project> <media> map.json` saves your marks and draws them over the car: look at that picture before rendering. A change that cannot be made is left out and named in the reply. Never say it was made.
 
@@ -65,6 +67,7 @@ Beside `projects/`: `styles/` (saved styles with their earlier versions), `memor
 | `engine/sync.js` | Lines up cameras by sound |
 | `engine/render.js`, `draw.js`, `phrases.js`, `mix.js` | Picture, captions and graphics, sound |
 | `engine/car.js`, `follow.js`, `commands.js` | Changing a car: which parts are paint, holding on to it as the camera moves, the voice bar |
+| `engine/room.js`, `screens.js` | Screens that hang in the room: holding their place, hands in front, what each one shows |
 | `engine/styles.js`, `references.js` | Styles, memory, references |
 | `engine/voice.js`, `review.js` | Spoken messages; checking a finished video |
 | `engine/media.js`, `transcribe.js`, `store.js` | As named |

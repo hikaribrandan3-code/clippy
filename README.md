@@ -40,8 +40,9 @@ Safari works without the app. It warns once because your Mac made its own certif
 
 - **Talk.** Tap the microphone, pause if you like, fix the text, send. Recordings are kept on the phone until they have become text. Add a voiceover from the + menu. Put names it should spell right in `data/words.txt`, one per line.
 - **References.** Add a video, picture or song to copy the style of. Use it once, or keep it as a style. References are never put in your video and are deleted after a day.
-- **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live` and `Hey ChatGPT Cars` are included. When you correct an edit, Clippy may offer to remember it.
+- **Styles.** Captions, colours, badge, languages and preferences, with earlier versions, and a file to export. `Watch Hikari Live`, `Hey ChatGPT Cars` and `Hey ChatGPT Displays` are included. When you correct an edit, Clippy may offer to remember it.
 - **Talk to ChatGPT on camera.** Film a car and say "Hey ChatGPT, make it red". A voice bar appears, and the paint changes when you say it. It can also put a banner on the windshield or make the car a taxi. The front of the car has to stay in view.
+- **Screens in the room.** Ask ChatGPT on camera for the weather, your emails, a browser or a game, and it appears as a floating screen that keeps its place while your hands move in front of it. What the screens show is made up. A plain wall or ceiling works best.
 - **Several videos from one message.** Each becomes its own edit that you can keep changing, and all can be saved at once.
 - **Two cameras.** Clips filmed at the same moment are lined up by their sound, for switches, split screens and replays.
 - **Effects.** Punch-ins, slow push, following a subject, paparazzi freeze, slow motion, speed, shake, flash, black and white, steadying, blurred background, picture in picture, whip, zoom and dissolve, chat comments, hearts, titles, sound effects and music that dips under speech.

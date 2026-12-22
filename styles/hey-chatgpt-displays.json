@@ -1,0 +1,41 @@
+{
+  "name": "Hey ChatGPT Displays",
+  "description": "It looks like your glasses have screens: weather, emails, games and more float in the room and follow your hands.",
+  "instructions": "For a point of view video where the person talks to ChatGPT and acts as if screens hang in front of them.\nEvery order becomes a voiceCommands item, and everything they ask to see becomes a screen: the weather, the week, emails, the ones to answer, a browser, a game, editing in Clippy. Watch the hands: put each change on the moment a finger points, swipes or taps, within half a second of the words.\nKeep the whole stretch in one unbroken clip at normal speed, so the screens can stay in their place in the room. Only trim empty time before the first order and after the last. No punch-ins, freezes, shakes or transitions.\nFill the quiet parts with the screens themselves, not with text. Use at most two short chat comments that react to the screens, never over a hand. Captions are off while the bar carries the words, in English with Brazilian Portuguese underneath.\nEnd with the last screen swiped away on the thank you, then a short closing title.\nIf the person only mentions daily things (time, weather, messages, music) without talking to an assistant, ask before adding screens.",
+  "avoid": [
+    "Cuts or zooms while a screen is up",
+    "Text at the top while the bar is showing",
+    "Real names, addresses or brands on the made up screens",
+    "Music, unless asked for",
+    "Noise reduction"
+  ],
+  "languages": [
+    "en",
+    "pt-BR"
+  ],
+  "aspect": "9:16",
+  "captions": {
+    "enabled": true,
+    "size": "large",
+    "position": "lower_middle",
+    "style": "outline",
+    "font": "impact",
+    "uppercase": true,
+    "animation": "pop",
+    "color": "#ffffff",
+    "emphasis": "#ffe420",
+    "secondColor": "#5ae8ff"
+  },
+  "graphics": {
+    "badge": "WATCH HIKARI",
+    "badgeColor": "#e42322",
+    "recTimer": true,
+    "logo": ""
+  },
+  "colour": {
+    "look": "none",
+    "brightness": 0,
+    "contrast": 0,
+    "saturation": 0
+  }
+}

@@ -12,6 +12,9 @@ import { believable, camera, steadying } from '../engine/render.js';
 import { pieces } from '../engine/voice.js';
 import { stillToMark } from '../engine/car.js';
 import { keepAsked } from '../engine/ops.js';
+import { screenList, toHands } from '../engine/room.js';
+import { gameState, paint as screens, SCREENS } from '../engine/screens.js';
+import { createCanvas } from '@napi-rs/canvas';
 
 const validate = (e, m, t) => strict(upgrade(e), m, t); // plans from the first Clippy must keep working
 const media = [{ id: 'v', kind: 'video', duration: 10, fps: 30, width: 1080, height: 1920 }, { id: 'p', kind: 'photo', duration: 0, fps: 30, width: 1080, height: 1080 }];
@@ -123,4 +126,16 @@ test('spoken orders land on the word, and a review cannot remove them or the tit
   const t = compile(upgrade(edit(whole)), media, spoken, { v: env() }); assert.equal(t.commands.length, 1); assert.equal(t.commands[0].done, 135);
   assert.ok(validate(edit({ voiceCommands: [order({ color: 'red paint' })] }), media, spoken).length); assert.deepEqual(upgrade(edit()).voiceCommands, []);
   const title = { kind: 'title', text: 'My car' }; const kept = keepAsked({ texts: [title], voiceCommands: [order()], graphics: { badge: 'WATCH HIKARI' } }, { texts: [], voiceCommands: [], graphics: { badge: '' } }); assert.deepEqual([kept.texts, kept.voiceCommands.length, kept.graphics.badge], [[title], 1, 'WATCH HIKARI']);
+});
+
+test('screens replace each other, and a swipe brings the apps back', () => {
+  const at = (action, done, text = '') => ({ action, done, text, media: 'v' }); const list = screenList([at('weather', 30), at('week', 90), at('inbox', 200), at('replies', 260), at('swipe_away', 330), at('none', null), at('browser', 450, 'cars'), at('game', 550), at('swipe_away', 800)], 30);
+  assert.deepEqual(list.map((s) => [s.show, s.from, s.end, s.how, s.leave]), [['weather', 30, 90, 'open', 'slide'], ['week', 90, 200, 'slide', 'fold'], ['inbox', 200, 330, 'open', 'swipe'], ['home', 347, 450, 'open', 'fold'], ['browser', 450, 550, 'open', 'grow'], ['game', 550, 800, 'grow', 'swipe']]);
+  assert.equal(list[2].sort, 260); assert.equal(screenList([at('paint', 10)], 30).length, 0); assert.equal(gameState(5, [1, 2]).score, 350);
+});
+test('every screen draws', () => {
+  for (const [name, { w, h }] of Object.entries(SCREENS)) { const c = createCanvas(w, h); screens[name](c.getContext('2d'), { t: 2, jumps: [1.8], typed: 1, page: 1, done: 4 }); const d = c.getContext('2d').getImageData(0, 0, w, h).data; assert.ok(d.some((v) => v > 200), name); }
+});
+test('a screen lands on the hand that goes with it', () => {
+  const list = [{ action: 'week', from: 170, done: 219 }, { action: 'inbox', from: 291, done: 330 }, { action: 'ending', from: 1400, done: 1449 }]; toHands(list, [248, 600, 1430], 30); assert.deepEqual(list.map((c) => c.done), [248, 330, 1449]);
 });

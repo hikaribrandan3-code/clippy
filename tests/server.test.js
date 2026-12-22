@@ -54,7 +54,7 @@ test('phone flow survives a dropped upload and a crash', async () => {
   await new Promise((r) => setTimeout(r, 300)); assert.equal((await until('failed')).error.code, 'not_connected');
   assert.equal((await call('/api/state')).body.providers.some((x) => x.connected), false);
   assert.equal((await post(`/api/projects/${p.id}`, { title: 'Named', favorite: true })).body.favorite, true);
-  assert.deepEqual((await call('/api/styles')).body.map((x) => x.name), ['Hey ChatGPT Cars', 'Watch Hikari Live']); assert.equal((await call('/api/styles/watch-hikari-live/export')).body.clippyStyle, 1);
+  assert.deepEqual((await call('/api/styles')).body.map((x) => x.name), ['Hey ChatGPT Cars', 'Hey ChatGPT Displays', 'Watch Hikari Live']); assert.equal((await call('/api/styles/watch-hikari-live/export')).body.clippyStyle, 1);
   assert.equal((await call('/api/voice', { method: 'POST', body: Buffer.from('not audio') })).status, 400); assert.ok((await call('/api/storage')).body.free > 0);
   assert.equal((await call(`/api/projects/${p.id}`, { method: 'DELETE' })).status, 200); assert.equal((await call(`/api/projects/${p.id}`)).status, 404); assert.ok(fs.existsSync(path.join(home, 'trash', `project-${p.id}`)));
 });
