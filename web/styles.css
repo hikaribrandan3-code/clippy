@@ -12,7 +12,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper)
 button, input, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
 button:active { opacity: .6; }
-:focus-visible { outline: 3px solid #8ab4ff; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+:root { accent-color: var(--ink); }
+a { color: inherit; }
 h1, h2, p, ol, ul { margin: 0; padding: 0; } ol, ul { list-style: none; }
 svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 

@@ -16,9 +16,9 @@ const PATHS = {
 export function icon(name) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', PATHS[name]); if (name === 'more') s.style.strokeWidth = 3.4; s.append(p); return s; }
 
 let paired = () => {}; export const onUnpaired = (fn) => { paired = fn; };
-export async function api(path, { method = 'GET', body, raw } = {}) {
+export async function api(path, { method = 'GET', body, raw, signal } = {}) {
   let res;
-  try { res = await fetch(`/api/${path}`, { method, body: raw ?? (body && JSON.stringify(body)), headers: body ? { 'content-type': 'application/json' } : {}, credentials: 'same-origin' }); }
+  try { res = await fetch(`/api/${path}`, { method, signal, body: raw ?? (body && JSON.stringify(body)), headers: body ? { 'content-type': 'application/json' } : {}, credentials: 'same-origin' }); }
   catch { throw Object.assign(new Error('Your Mac could not be reached. Check that Clippy is running and you are on the same Wi-Fi.'), { offline: true }); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.error === 'pair') { paired(); throw Object.assign(new Error(data.message), { pair: true }); }
